@@ -1,6 +1,21 @@
 import { PrismaClient } from '@prisma/client'
 
-export const db = globalThis.__monitorDb ?? (globalThis.__monitorDb = new PrismaClient())
+/**
+ * Enough pooled connections for the parallel health checks (MONITOR_CONCURRENCY):
+ * Prisma's default (2 × CPUs + 1) would queue their writes, and each write
+ * crosses the ocean (GitHub's US runners → Supabase in Mumbai).
+ */
+function monitorDbUrl() {
+  try {
+    const url = new URL(process.env.DATABASE_URL)
+    if (!url.searchParams.has('connection_limit')) url.searchParams.set('connection_limit', String(Number(process.env.MONITOR_CONCURRENCY || 16)))
+    return url.toString()
+  } catch {
+    return undefined // no or unusual URL: let Prisma read the environment itself
+  }
+}
+
+export const db = globalThis.__monitorDb ?? (globalThis.__monitorDb = new PrismaClient({ datasourceUrl: monitorDbUrl() }))
 
 /** Run `fn` over `items` with at most `limit` in flight. */
 export async function mapLimit(items, limit, fn) {

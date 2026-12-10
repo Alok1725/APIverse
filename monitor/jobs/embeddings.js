@@ -27,18 +27,27 @@ export async function embeddingsJob({ force = process.argv.includes('--force') }
   })
 
   let embedded = 0
+  let stopped = null
   for (let i = 0; i < apis.length; i += BATCH) {
     if (i > 0) {
       log('embeddings', `waiting ${PAUSE_MS / 1000}s for the per-minute quota`)
       await new Promise((r) => setTimeout(r, PAUSE_MS))
     }
     const chunk = apis.slice(i, i + BATCH)
-    const vectors = await embedDocuments(chunk.map(embeddingText))
+    let vectors
+    try {
+      vectors = await embedDocuments(chunk.map(embeddingText))
+    } catch (err) {
+      // Free daily quota used up: keep what is done, the next run continues
+      if (!/429|quota/i.test(err.message)) throw err
+      stopped = 'Gemini daily quota reached'
+      break
+    }
     for (let j = 0; j < chunk.length; j++) {
       await db.$executeRaw`UPDATE "Api" SET embedding = ${toVectorLiteral(vectors[j])}::vector WHERE id = ${chunk[j].id}`
       embedded++
     }
   }
   const [{ n }] = await db.$queryRaw`SELECT count(*)::int AS n FROM "Api" WHERE embedding IS NULL`
-  return { embedded, remaining: n }
+  return stopped ? { embedded, remaining: n, stopped } : { embedded, remaining: n }
 }

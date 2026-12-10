@@ -41,8 +41,13 @@ on:
         description: 'Jobs to run (space separated: import rank sync health changelog alerts morning digest cleanup embeddings, or all)'
         default: 'all'
 
+# One queue per kind of run (the schedule, or the jobs asked for by an external
+# trigger). GitHub keeps one running and one waiting run per group and cancels
+# an older waiting one, so a 15-minute health run must never share a group with
+# the daily cleanup or the weekly import. Different groups may overlap safely:
+# each job refuses to start while the same job is still running (MonitorRun).
 concurrency:
-  group: monitor-${{ github.event.schedule || 'manual' }}
+  group: monitor-${{ github.event.schedule || github.event.inputs.jobs || 'manual' }}
   cancel-in-progress: false
 
 jobs:

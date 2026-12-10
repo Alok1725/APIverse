@@ -30,11 +30,20 @@ export async function unsubscribeUrlForUser(user) {
   return appUrl(`/api/unsubscribe?t=${token}`)
 }
 
-async function followers(apiId, alertOn) {
-  return db.subscription.findMany({
-    where: { apiId, isActive: true, alertOn: { has: alertOn } },
+/**
+ * Active followers of the given APIs for one alert type, in one query, as
+ * apiId → subscriptions. The monitor runs far from the database (GitHub's US
+ * runners, Supabase in Mumbai), so one query per API would cost minutes.
+ */
+async function followersOf(apiIds, alertOn) {
+  const map = new Map()
+  if (!apiIds.length) return map
+  const subs = await db.subscription.findMany({
+    where: { apiId: { in: [...new Set(apiIds)] }, isActive: true, alertOn: { has: alertOn } },
     include: { user: { select: { id: true, email: true, instantOutages: true, alertToken: true } } },
   })
+  for (const s of subs) map.set(s.apiId, [...(map.get(s.apiId) || []), s])
+  return map
 }
 
 /** Has this person had an outage email about this API recently, or too many today? */
@@ -60,6 +69,7 @@ export async function alertsJob() {
     where: { startedAt: { gte: since, lte: confirmedBefore } },
     include: { api },
   })
+  const outageFollowers = await followersOf(incidents.map((i) => i.apiId), 'downtime')
   for (const inc of incidents) {
     const lasted = (inc.resolvedAt ?? new Date(now)) - inc.startedAt
     if (lasted < CONFIRM_MIN * 60 * 1000) continue // a blip that cleared on its own
@@ -72,7 +82,7 @@ export async function alertsJob() {
       link,
     }
 
-    for (const sub of await followers(inc.apiId, 'downtime')) {
+    for (const sub of outageFollowers.get(inc.apiId) || []) {
       if (sub.webhook) {
         await deliver(stats, { kind: 'incident_open', refId: inc.id, channel: 'webhook', target: sub.webhook, send: () => sendWebhook(sub.webhook, { ...msg, event: 'incident_open' }) })
       }
@@ -90,8 +100,11 @@ export async function alertsJob() {
 
   // --- Recoveries: only to whoever was told about the outage
   const resolved = await db.incident.findMany({ where: { resolvedAt: { gte: since } }, include: { api } })
+  const toldRows = resolved.length
+    ? await db.alertDelivery.findMany({ where: { kind: 'incident_open', refId: { in: resolved.map((i) => i.id) }, ok: true }, select: { refId: true, channel: true, target: true } })
+    : []
   for (const inc of resolved) {
-    const told = await db.alertDelivery.findMany({ where: { kind: 'incident_open', refId: inc.id, ok: true }, select: { channel: true, target: true } })
+    const told = toldRows.filter((t) => t.refId === inc.id)
     if (!told.length) continue
     stats.events++
     const mins = Math.max(1, Math.round((inc.resolvedAt - inc.startedAt) / 60000))
@@ -116,8 +129,9 @@ export async function alertsJob() {
     where: { detectedAt: { gte: since }, publishedAt: { gte: new Date(now - 3 * WINDOW_MS) }, OR: [{ isBreaking: true }, { severity: 'MAJOR' }] },
     include: { api: { select: { slug: true, name: true } } },
   })
+  const changeFollowers = await followersOf(changes.map((c) => c.apiId), 'breaking_change')
   for (const c of changes) {
-    const subs = (await followers(c.apiId, 'breaking_change')).filter((s) => s.webhook)
+    const subs = (changeFollowers.get(c.apiId) || []).filter((s) => s.webhook)
     if (!subs.length) continue
     stats.events++
     const msg = { title: `${c.isBreaking ? 'Breaking change' : 'Deprecation'}: ${c.api.name} ${c.version || c.title}`, text: c.aiSummary || c.description, link: c.sourceUrl || appUrl('/radar') }
