@@ -7,7 +7,7 @@ import { timeAgo, formatDate } from '@/lib/format'
 export const dynamic = 'force-dynamic'
 export const metadata = { title: 'Email activity · APIverse' }
 
-const KIND = { test: 'Test email', incident_open: 'Down alert', incident_resolved: 'Recovery', changelog: 'Release alert', digest: 'Weekly digest' }
+const KIND = { test: 'Test email', incident_open: 'Down alert', incident_resolved: 'Recovery', changelog: 'Release alert', digest: 'Weekly digest', morning: 'Morning summary' }
 
 function isAdmin(email) {
   const admins = (process.env.ADMIN_EMAILS || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean)
