@@ -1,162 +1,103 @@
+import Link from 'next/link'
 import { db } from '@/lib/db'
+import { Icon } from '@/components/ui'
 import styles from './about.module.css'
 
 export const metadata = {
-  title: 'About — APIverse',
-  description: 'Built for developers, powered by AI. Learn about the APIverse platform.',
+  title: 'About · APIverse',
+  description: 'What APIverse is, where its data comes from, and how it is built.',
+}
+export const revalidate = 300
+
+async function numbers() {
+  try {
+    const since = new Date(Date.now() - 86400000)
+    const [apis, checks, releases, statusPages] = await Promise.all([
+      db.api.count(),
+      db.healthLog.count({ where: { checkedAt: { gte: since } } }),
+      db.changelog.count({ where: { externalId: { not: null } } }),
+      db.api.count({ where: { statusPageUrl: { not: null } } }),
+    ])
+    return { apis, checks, releases, statusPages }
+  } catch {
+    return null
+  }
 }
 
-const features = [
-  {
-    icon: '🔍',
-    title: 'Discover',
-    description: 'Semantic search powered by pgvector lets you find APIs by describing what you need in plain English. No more hunting through directories.'
-  },
-  {
-    icon: '📡',
-    title: 'Monitor',
-    description: 'Real-time health checks, uptime tracking, and latency monitoring with BullMQ workers. Get alerted before your users notice an outage.'
-  },
-  {
-    icon: '⚡',
-    title: 'Compose',
-    description: 'Drag-and-drop pipeline builder to chain APIs together. Connect authentication, data transformation, and downstream services visually.'
-  }
+const SOURCES = [
+  ['activity', 'Direct checks', 'Every API’s endpoint is requested on a schedule from a monitor service. DNS, connect, TLS and time-to-first-byte are recorded separately, along with the TLS certificate’s expiry.'],
+  ['shield', 'Official status pages', 'Where a provider publishes a status page, it is read on every run and filtered to the components that matter for that API. The worse of the two signals wins.'],
+  ['git', 'SDK releases', 'Releases come from each provider’s official SDK repositories on GitHub. Breaking changes and deprecations are flagged by rule, not guessed.'],
+  ['bell', 'Alerts', 'When a status changes or a breaking release lands, subscribers are notified once by email or webhook.'],
 ]
 
-const techStack = [
-  'Next.js 16', 'React', 'PostgreSQL', 'Redis', 'pgvector',
-  'Prisma', 'BullMQ', 'Google Gemini', 'Groq', 'Ollama',
-  'Monaco Editor', 'Framer Motion', 'Vercel'
+const STACK = [
+  ['Web app', 'Next.js and React, deployed on Render'],
+  ['Database', 'PostgreSQL with pgvector (Supabase)'],
+  ['Monitor', 'Node.js service, scheduled with GitHub Actions'],
+  ['Search & Compose', 'Gemini, with Groq as fallback'],
+  ['Cache & limits', 'Redis (Upstash)'],
+  ['Email', 'Resend'],
 ]
 
 export default async function AboutPage() {
-  let apiCount = 0
-  try {
-    apiCount = await db.api.count()
-  } catch {}
-
-  const stats = [
-    { value: `${apiCount}`, label: 'APIs Indexed' },
-    { value: '3', label: 'AI Providers' },
-    { value: '99.9%', label: 'Uptime SLA' },
-    { value: '$0', label: 'To Get Started' },
-  ]
-
+  const n = await numbers()
   return (
-    <div className={styles.page}>
-      {/* Hero */}
-      <section className={styles.hero}>
-        <div className={styles.heroLabel}>About APIverse</div>
-        <h1 className={styles.heroHeading}>
-          Built for developers,<br />
-          powered by <span className={styles.gradient}>AI</span>
-        </h1>
-        <p className={styles.heroSubtitle}>
-          APIverse is an open-source API intelligence platform that combines semantic search,
-          real-time monitoring, and multi-provider AI into one cohesive developer tool.
+    <div className="page container">
+      <header className={styles.hero}>
+        <h1>A catalog of APIs that tells you how they are actually doing.</h1>
+        <p>
+          Choosing an API means reading docs, pricing pages and status pages one tab at a time.
+          APIverse puts that in one place and keeps it current: a curated catalog, live health
+          from a real monitor, and a feed of the releases that could break your integration.
+        </p>
+      </header>
+
+      {n && (
+        <div className={styles.numbers}>
+          <div><b className="tabular">{n.apis}</b><span>APIs in the catalog</span></div>
+          <div><b className="tabular">{n.checks.toLocaleString()}</b><span>health checks in the last 24 hours</span></div>
+          <div><b className="tabular">{n.statusPages}</b><span>official status pages read</span></div>
+          <div><b className="tabular">{n.releases.toLocaleString()}</b><span>SDK releases tracked</span></div>
+        </div>
+      )}
+
+      <section className={styles.section}>
+        <h2>Where the data comes from</h2>
+        <div className={styles.sources}>
+          {SOURCES.map(([icon, title, text]) => (
+            <div key={title} className={styles.source}>
+              <span className={styles.icon}><Icon name={icon} size={16} /></span>
+              <h3>{title}</h3>
+              <p>{text}</p>
+            </div>
+          ))}
+        </div>
+        <p className={styles.note}>
+          Nothing on the site is sample data. If an API has not been checked yet it says so, and ratings appear only once people review.
         </p>
       </section>
 
-      {/* Mission */}
-      <section className={styles.mission}>
-        <div className={styles.missionText}>
-          <h2>Our mission</h2>
-          <p>
-            The modern web runs on APIs — but finding, evaluating, and monitoring them
-            is still a fragmented, time-consuming process. Developers bounce between
-            RapidAPI, Postman, and a dozen dashboards just to understand if a single API
-            is right for their project.
-          </p>
-          <p>
-            APIverse brings everything together: discovery powered by semantic AI, health
-            monitoring with real-time workers, and an in-browser playground to test before
-            you commit.
-          </p>
+      <section className={`${styles.section} ${styles.split}`}>
+        <div>
+          <h2>How it’s built</h2>
+          <p className={styles.lead}>Every service runs on a free tier, so the project costs nothing to keep online.</p>
         </div>
-
-        <div className={styles.statsGrid}>
-          {stats.map((s) => (
-            <div key={s.label} className={styles.statCard}>
-              <div className={styles.statValue}>{s.value}</div>
-              <div className={styles.statLabel}>{s.label}</div>
-            </div>
+        <dl className={`card ${styles.stack}`}>
+          {STACK.map(([k, v]) => (
+            <div key={k}><dt>{k}</dt><dd>{v}</dd></div>
           ))}
-        </div>
+        </dl>
       </section>
 
-      {/* What is APIverse */}
-      <section className={styles.whatIs}>
-        <div className={styles.whatIsInner}>
-          <span className={styles.sectionLabel}>Platform Overview</span>
-          <h2>What is APIverse?</h2>
-          <p>
-            APIverse is a full-stack developer platform built on Next.js 16 that gives you
-            a unified interface for the entire API lifecycle. At its core is a semantic
-            search engine — using pgvector embeddings — that understands natural language
-            queries like &quot;find a payments API that supports recurring billing&quot;.
-          </p>
-          <p>
-            Beyond discovery, APIverse runs continuous health checks on every indexed API
-            using BullMQ background workers, surfacing uptime history, response time trends,
-            and breaking-change detection so you know exactly when to act. The AI Playground
-            lets you craft requests, generate code snippets, and summarize API responses
-            using your choice of Gemini, Groq, or a local Ollama model.
-          </p>
+      <section className={styles.cta}>
+        <div>
+          <h2>Missing an API, or spotted something wrong?</h2>
+          <p className="small">Suggestions and corrections go straight to the maintainer.</p>
         </div>
-      </section>
-
-      {/* Feature highlights */}
-      <section className={styles.features}>
-        <div className={styles.featuresHeader}>
-          <span className={styles.sectionLabel}>Core Pillars</span>
-          <h2>Everything in one place</h2>
-          <p>Three pillars that cover the complete API development workflow</p>
-        </div>
-        <div className={styles.featureCards}>
-          {features.map((f) => (
-            <div key={f.title} className={styles.featureCard}>
-              <div className={styles.featureIcon}>{f.icon}</div>
-              <h3>{f.title}</h3>
-              <p>{f.description}</p>
-            </div>
-          ))}
-        </div>
-      </section>
-
-      {/* Open source */}
-      <section className={styles.openSource}>
-        <div className={styles.openSourceInner}>
-          <span className={styles.sectionLabel}>Community</span>
-          <h2>APIverse is open source</h2>
-          <p>
-            Every line of APIverse is publicly available on GitHub. We believe the developer
-            tooling ecosystem benefits from transparency — you can inspect, fork, contribute,
-            or self-host the entire platform. PRs and issues are welcome.
-          </p>
-          <a
-            href="https://github.com"
-            target="_blank"
-            rel="noopener noreferrer"
-            className={styles.githubBtn}
-          >
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
-              <path d="M12 0C5.374 0 0 5.373 0 12c0 5.302 3.438 9.8 8.207 11.387.599.111.793-.261.793-.577v-2.234c-3.338.726-4.033-1.416-4.033-1.416-.546-1.387-1.333-1.756-1.333-1.756-1.089-.745.083-.729.083-.729 1.205.084 1.839 1.237 1.839 1.237 1.07 1.834 2.807 1.304 3.492.997.107-.775.418-1.305.762-1.604-2.665-.305-5.467-1.334-5.467-5.931 0-1.311.469-2.381 1.236-3.221-.124-.303-.535-1.524.117-3.176 0 0 1.008-.322 3.301 1.23A11.509 11.509 0 0112 5.803c1.02.005 2.047.138 3.006.404 2.291-1.552 3.297-1.23 3.297-1.23.653 1.653.242 2.874.118 3.176.77.84 1.235 1.911 1.235 3.221 0 4.609-2.807 5.624-5.479 5.921.43.372.823 1.102.823 2.222v3.293c0 .319.192.694.801.576C20.566 21.797 24 17.3 24 12c0-6.627-5.373-12-12-12z"/>
-            </svg>
-            View on GitHub
-          </a>
-        </div>
-      </section>
-
-      {/* Tech stack */}
-      <section className={styles.techStack}>
-        <span className={styles.sectionLabel}>Stack</span>
-        <h2>Built with modern tools</h2>
-        <p>Production-grade technologies chosen for performance, scalability, and developer experience</p>
-        <div className={styles.techGrid}>
-          {techStack.map((t) => (
-            <div key={t} className={styles.techBadge}>{t}</div>
-          ))}
+        <div className={styles.ctaActions}>
+          <Link href="/contact" className="btn btn-primary">Get in touch</Link>
+          <a href="https://github.com/Alok1725/APIverse" className="btn btn-secondary" target="_blank" rel="noreferrer"><Icon name="git" size={15} /> GitHub</a>
         </div>
       </section>
     </div>

@@ -5,9 +5,7 @@ export default function MainLayout({ children }) {
   return (
     <>
       <Navbar />
-      <main style={{ minHeight: '100vh', paddingTop: '72px' }}>
-        {children}
-      </main>
+      <main style={{ minHeight: 'calc(100vh - var(--nav-h))' }}>{children}</main>
       <Footer />
     </>
   )

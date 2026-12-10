@@ -1,0 +1,89 @@
+# Runs the APIverse monitor on GitHub's free scheduler (free and unlimited
+# for public repositories). Nothing needs to stay running anywhere: each run
+# checks every API, writes results to the database, sends alerts, and exits.
+#
+# Required repository secrets (Settings → Secrets and variables → Actions):
+#   DATABASE_URL, DIRECT_URL          same values as the web app
+# Optional:
+#   GEMINI_API_KEY, GROQ_API_KEY      AI summaries of release notes
+#   MISTRAL_API_KEY                   extra free AI provider when the others hit limits
+#   GMAIL_USER, GMAIL_APP_PASSWORD    email alerts via Gmail (free, any recipient)
+#   RESEND_API_KEY, ALERT_FROM_EMAIL  or via Resend (needs a verified domain)
+#   APP_URL                           public URL of the web app, used in alert links
+#
+# Until DATABASE_URL is set, every run skips itself (and succeeds), so a fresh
+# fork or a repo without secrets gets no failure emails.
+#
+# Note: GitHub pauses scheduled workflows after 60 days without repository
+# activity; re-enable it from the Actions tab if that happens.
+
+name: Monitor
+
+on:
+  schedule:
+    - cron: '*/15 * * * *'   # health checks, outage alerts, 09:00 summaries
+    - cron: '7 */6 * * *'    # changelog feeds
+    - cron: '17 3 * * *'     # daily: cleanup, re-rank (re-checks probe URLs of APIs that are not healthy)
+    - cron: '27 8 * * 1'     # weekly: import new APIs, re-rank, digest (Monday)
+  workflow_dispatch:
+    inputs:
+      jobs:
+        description: 'Jobs to run (space separated: import rank sync health changelog alerts morning digest cleanup embeddings, or all)'
+        default: 'all'
+
+concurrency:
+  group: monitor-${{ github.event.schedule || 'manual' }}
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      DIRECT_URL: ${{ secrets.DIRECT_URL }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+      MISTRAL_API_KEY: ${{ secrets.MISTRAL_API_KEY }}
+      GMAIL_USER: ${{ secrets.GMAIL_USER }}
+      GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+      RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+      ALERT_FROM_EMAIL: ${{ secrets.ALERT_FROM_EMAIL }}
+      APP_URL: ${{ secrets.APP_URL }}
+      PUPPETEER_SKIP_DOWNLOAD: 'true'
+    steps:
+      - name: Check secrets
+        id: ready
+        run: |
+          if [ -n "$DATABASE_URL" ]; then echo "ok=true" >> "$GITHUB_OUTPUT"
+          else echo "::notice::DATABASE_URL secret not set, skipping this run"; echo "ok=false" >> "$GITHUB_OUTPUT"; fi
+
+      - uses: actions/checkout@v4
+        if: steps.ready.outputs.ok == 'true'
+
+      - uses: actions/setup-node@v4
+        if: steps.ready.outputs.ok == 'true'
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci --no-audit --no-fund
+        if: steps.ready.outputs.ok == 'true'
+      - run: npx prisma generate
+        if: steps.ready.outputs.ok == 'true'
+
+      - name: Pick jobs
+        id: pick
+        if: steps.ready.outputs.ok == 'true'
+        run: |
+          case "${{ github.event.schedule }}" in
+            '*/15 * * * *') echo "jobs=health alerts morning" >> "$GITHUB_OUTPUT" ;;
+            '7 */6 * * *')  echo "jobs=sync changelog alerts" >> "$GITHUB_OUTPUT" ;;
+            '17 3 * * *')   echo "jobs=cleanup rank" >> "$GITHUB_OUTPUT" ;;
+            '27 8 * * 1')   echo "jobs=import rank digest" >> "$GITHUB_OUTPUT" ;;
+            *)              echo "jobs=${{ github.event.inputs.jobs || 'all' }}" >> "$GITHUB_OUTPUT" ;;
+          esac
+
+      - name: Run monitor
+        if: steps.ready.outputs.ok == 'true'
+        run: node monitor/cli.js ${{ steps.pick.outputs.jobs }}

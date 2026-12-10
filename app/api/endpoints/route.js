@@ -1,5 +1,6 @@
 import { db } from '@/lib/db'
 import { aiGateway } from '@/lib/ai/gateway'
+import { endpointsFromSpec } from '@/lib/openapi'
 
 const SLUG_MAP = {
   googlemaps: 'google-maps',
@@ -29,7 +30,7 @@ export async function GET(request) {
     const dbEndpoints = await db.endpoint.findMany({
       where: { apiId: api.id },
       orderBy: { createdAt: 'asc' },
-      take: 12,
+      take: 50,
     })
 
     if (dbEndpoints.length > 0) {
@@ -61,7 +62,28 @@ export async function GET(request) {
       })
     }
 
-    // 2. Return cached AI docs if available and non-empty
+    // 2. The provider's published OpenAPI spec (stored, so this runs once per API)
+    if (api.openApiUrl) {
+      try {
+        const spec = await endpointsFromSpec(api.openApiUrl)
+        if (spec.endpoints.length) {
+          await db.endpoint.createMany({
+            data: spec.endpoints.map((ep) => ({ apiId: api.id, method: ep.method, path: ep.path, name: ep.name, description: ep.description, parameters: ep.parameters, requiresAuth: ep.requiresAuth })),
+          })
+          if (!api.baseUrl && spec.baseUrl) await db.api.update({ where: { id: api.id }, data: { baseUrl: spec.baseUrl } }).catch(() => {})
+          return Response.json({
+            endpoints: spec.endpoints.map((ep) => ({ method: ep.method, path: ep.path, desc: ep.description, params: ep.parameters })),
+            codeSnippets: null,
+            source: 'spec',
+            total: spec.total,
+          })
+        }
+      } catch (err) {
+        console.warn('[/api/endpoints] spec unavailable for', api.slug, err.message)
+      }
+    }
+
+    // 3. Return cached AI docs if available and non-empty
     const cached = api.aiDocumentation
     if (cached?.endpoints?.length > 0 && !cached?.error) {
       return Response.json({
@@ -72,7 +94,7 @@ export async function GET(request) {
       })
     }
 
-    // 3. Generate via AI — targeted prompt for endpoint listing
+    // 4. Generate via AI — targeted prompt for endpoint listing
     const baseUrl = api.baseUrl || `https://api.${apiId}.com/v1`
     const genPrompt = `List 6 real API endpoints for the ${api.name} API (${api.category}).
 Base URL: ${baseUrl}

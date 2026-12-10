@@ -1,7 +1,9 @@
 import { auth } from './auth'
 import { NextResponse } from 'next/server'
 
-const PROTECTED_ROUTES = ['/dashboard', '/compose', '/radar', '/discover', '/observatory', '/playground']
+// Catalog, monitoring and change feeds are public. Features that spend
+// resources (AI generation, the request proxy) or hold personal data need an account.
+const PROTECTED_ROUTES = ['/dashboard', '/compose', '/playground', '/admin']
 const AUTH_ROUTES = ['/signin', '/signup']
 
 export default auth((req) => {
@@ -9,32 +11,17 @@ export default auth((req) => {
   const isLoggedIn = !!req.auth
   const path = nextUrl.pathname
 
-  const isProtected = PROTECTED_ROUTES.some(r => path.startsWith(r))
-  const isAuthRoute = AUTH_ROUTES.some(r => path.startsWith(r))
-
-  // Redirect logged-in users away from auth pages
-  if (isAuthRoute && isLoggedIn) {
+  if (AUTH_ROUTES.some((r) => path.startsWith(r)) && isLoggedIn) {
     return NextResponse.redirect(new URL('/dashboard', nextUrl))
   }
 
-  // Redirect unauthenticated users away from protected pages
-  if (isProtected && !isLoggedIn) {
-    const callbackUrl = encodeURIComponent(path)
-    return NextResponse.redirect(new URL(`/signin?callbackUrl=${callbackUrl}`, nextUrl))
+  if (PROTECTED_ROUTES.some((r) => path.startsWith(r)) && !isLoggedIn) {
+    return NextResponse.redirect(new URL(`/signin?callbackUrl=${encodeURIComponent(path)}`, nextUrl))
   }
 
   return NextResponse.next()
 })
 
 export const config = {
-  matcher: [
-    '/dashboard/:path*',
-    '/compose/:path*',
-    '/radar/:path*',
-    '/discover/:path*',
-    '/observatory/:path*',
-    '/playground/:path*',
-    '/signin',
-    '/signup',
-  ],
+  matcher: ['/dashboard/:path*', '/compose/:path*', '/playground/:path*', '/admin/:path*', '/signin', '/signup'],
 }

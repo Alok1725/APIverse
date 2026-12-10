@@ -1,346 +1,260 @@
 'use client'
 
-import { useState, useMemo, useEffect, useRef, Suspense } from 'react'
-import { useSearchParams } from 'next/navigation'
+import { Suspense, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
-import { motion } from 'framer-motion'
+import { useRouter, useSearchParams } from 'next/navigation'
+import { ApiLogo, StatusDot, Icon, Skeleton, EmptyState, Pagination } from '@/components/ui'
+import { pct, ms, STATUS_LABEL } from '@/lib/format'
+import { useTypeahead } from '@/components/search/Typeahead'
 import styles from './discover.module.css'
 
-const CATEGORIES = [
-  { value: 'all',          label: 'All' },
-  { value: 'ai',           label: 'AI & ML' },
-  { value: 'payments',     label: 'Payments' },
-  { value: 'devtools',     label: 'Dev Tools' },
-  { value: 'auth',         label: 'Auth' },
-  { value: 'social',       label: 'Social' },
-  { value: 'database',     label: 'Database' },
-  { value: 'analytics',    label: 'Analytics' },
-  { value: 'email',        label: 'Email' },
-  { value: 'storage',      label: 'Storage' },
-  { value: 'ecommerce',    label: 'E-Commerce' },
-  { value: 'messaging',    label: 'Messaging' },
-  { value: 'search',       label: 'Search' },
-  { value: 'observability',label: 'Observability' },
-  { value: 'finance',      label: 'Finance' },
-  { value: 'cms',          label: 'CMS' },
-  { value: 'media',        label: 'Media' },
-  { value: 'maps',         label: 'Maps' },
-  { value: 'translation',  label: 'Translation' },
-  { value: 'weather',      label: 'Weather & Geo' },
-]
+const SORTS = {
+  featured: 'Most popular',
+  uptime: 'Highest uptime',
+  latency: 'Fastest',
+  reviews: 'Most reviewed',
+  name: 'Name A–Z',
+}
+const PAGE_SIZE = 24
+const TOP_CATEGORIES = 10
 
-const SORT_OPTIONS = ['Featured', 'Top Rated', 'A–Z', 'Z–A']
-
-function Skeleton() {
+function ApiCard({ api }) {
   return (
-    <div style={{
-      borderRadius: 16, height: 260,
-      background: 'linear-gradient(90deg,rgba(255,255,255,0.04) 25%,rgba(255,255,255,0.08) 50%,rgba(255,255,255,0.04) 75%)',
-      backgroundSize: '200% 100%',
-      animation: 'shimmer 1.4s infinite',
-    }} />
+    <Link href={`/discover/${api.id}`} className={`card ${styles.apiCard}`}>
+      <div className={styles.cardTop}>
+        <ApiLogo domain={api.domain} name={api.name} size={36} />
+        <div className={styles.cardTitle}>
+          <h3>{api.name}</h3>
+          <span className="tiny subtle">{api.categoryLabel}</span>
+        </div>
+        {api.monitored && (
+          <span className={styles.cardStatus} title={STATUS_LABEL[api.status]}>
+            <StatusDot status={api.status} />
+          </span>
+        )}
+      </div>
+      <p className={styles.cardDesc}>{api.desc}</p>
+      <div className={styles.cardMeta}>
+        {api.monitored ? (
+          <>
+            <span title="30-day uptime"><span className="subtle">Uptime</span> {pct(api.uptime)}</span>
+            <span title="Average response time, last 24 h"><span className="subtle">Latency</span> {ms(api.latency)}</span>
+          </>
+        ) : (
+          <span className="subtle">Listed · not monitored</span>
+        )}
+        {api.rating != null && (
+          <span className={styles.rating}><Icon name="star-filled" size={12} /> {api.rating} <span className="subtle">({api.reviewCount})</span></span>
+        )}
+      </div>
+    </Link>
   )
 }
 
-function StarRating({ rating }) {
-  const full = Math.floor(rating)
-  const partial = rating - full
+/** Search input with type-ahead name suggestions. */
+function SearchBox({ value, onChange, onClear, searching }) {
+  const { inputProps, list } = useTypeahead(value)
   return (
-    <div className={styles.stars}>
-      {[1,2,3,4,5].map(i => (
-        <span key={i} className={styles.star} style={{
-          color: i <= full ? '#f59e0b' : i === full + 1 && partial > 0 ? '#f59e0b' : '#334155',
-          opacity: i === full + 1 && partial > 0 ? partial + 0.2 : 1
-        }}>★</span>
-      ))}
-      <span className={styles.ratingNum}>{rating}</span>
+    <div className={styles.searchWrap}>
+      <div className={styles.searchBox}>
+        <Icon name="search" size={16} />
+        <input
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          placeholder="Type a name, or describe what you need, e.g. “send transactional email”"
+          aria-label="Search APIs"
+          {...inputProps}
+        />
+        {searching && <span className={styles.spinner} aria-label="Searching" />}
+        {value && !searching && (
+          <button className="btn btn-ghost btn-sm btn-icon" onClick={onClear} aria-label="Clear search"><Icon name="x" size={14} /></button>
+        )}
+      </div>
+      {list}
     </div>
   )
 }
 
-function StatusDot({ status }) {
-  const colors = { operational: '#10b981', degraded: '#f59e0b', down: '#ef4444' }
-  return (
-    <span className={styles.statusDot} style={{ background: colors[status] || '#64748b' }}>
-      <span className={styles.statusPulse} style={{ background: colors[status] || '#64748b' }} />
-    </span>
-  )
-}
+function Discover() {
+  const router = useRouter()
+  const params = useSearchParams()
+  const category = params.get('category') || 'all'
+  const sort = SORTS[params.get('sort')] ? params.get('sort') : 'featured'
+  const page = Math.max(1, Number.parseInt(params.get('page'), 10) || 1)
 
-function ApiCard({ api, index }) {
-  const catLabel = CATEGORIES.find(c => c.value === api.category)?.label || api.category
+  const [query, setQuery] = useState(params.get('q') || '')
+  // Each response is stored with the request it answers, so a change shows the loading state
+  const [listing, setListing] = useState({ key: null, data: null })
+  const [meta, setMeta] = useState(null) // categories and totals, kept between pages
+  const [search, setSearch] = useState({ q: '', results: null, provider: null })
+  const [error, setError] = useState(false)
+  const debounce = useRef(null)
+  const topRef = useRef(null)
 
-  return (
-    <motion.div
-      className={styles.card}
-      initial={{ opacity: 0, y: 24 }}
-      whileInView={{ opacity: 1, y: 0 }}
-      viewport={{ once: true }}
-      transition={{ duration: 0.4, delay: (index % 9) * 0.05 }}
-      whileHover={{ y: -4, transition: { duration: 0.2 } }}
-    >
-      <div className={styles.cardTop}>
-        <div className={styles.cardIcon}>{api.icon}</div>
-        <div className={styles.cardMeta}>
-          <span className={styles.categoryBadge}>{catLabel}</span>
-          <div className={styles.statusRow}>
-            <StatusDot status={api.status} />
-            <span className={styles.uptimeText}>{api.uptime}% uptime</span>
-          </div>
-        </div>
-      </div>
+  // Keep the query in sync with the navbar search (?q=)
+  const qParam = params.get('q') || ''
+  const [lastParam, setLastParam] = useState(qParam)
+  if (qParam !== lastParam) {
+    setLastParam(qParam)
+    setQuery(qParam)
+  }
 
-      <h3 className={styles.cardName}>{api.name}</h3>
-      <p className={styles.cardDesc}>{api.desc}</p>
+  const q = query.trim()
+  const listKey = `${category}|${sort}|${page}`
 
-      <StarRating rating={api.rating} />
-
-      <div className={styles.tags}>
-        {api.tags.map(tag => (
-          <span key={tag} className={styles.tag}>{tag}</span>
-        ))}
-      </div>
-
-      <Link href={`/discover/${api.id}`} className={styles.viewBtn}>
-        View Details <span>→</span>
-      </Link>
-    </motion.div>
-  )
-}
-
-function DiscoverContent() {
-  const searchParams = useSearchParams()
-  const [allApis, setAllApis]       = useState([])
-  const [loading, setLoading]       = useState(true)
-  const [search, setSearch]         = useState(searchParams.get('q') || '')
-  const [category, setCategory]     = useState(searchParams.get('category') || 'all')
-  const [sort, setSort]             = useState('Featured')
-  const [aiResults, setAiResults]   = useState(null)
-  const [aiProvider, setAiProvider] = useState(null)
-  const [aiLoading, setAiLoading]   = useState(false)
-  const [visibleCount, setVisibleCount] = useState(9)
-  const searchDebounce              = useRef(null)
-
-  // Load all APIs from DB on mount
   useEffect(() => {
-    fetch('/api/discover')
-      .then(r => r.json())
-      .then(d => setAllApis(d.apis || []))
+    if (q) return
+    const p = new URLSearchParams({ category, sort, page: String(page) })
+    fetch(`/api/discover?${p}`)
+      .then((r) => r.json())
+      .then((d) => {
+        setListing({ key: listKey, data: d })
+        setMeta({ categories: d.categories || [], catalogTotal: d.catalogTotal, monitored: d.monitored, operational: d.operational })
+        setError(!!d.error)
+      })
+      .catch(() => { setListing({ key: listKey, data: { apis: [], pages: 1, total: 0 } }); setError(true) })
+  }, [q, category, sort, page, listKey])
+
+  // Meta (category chips) also loads while a search is shown on first visit
+  useEffect(() => {
+    if (meta) return
+    fetch('/api/discover?size=1').then((r) => r.json())
+      .then((d) => setMeta({ categories: d.categories || [], catalogTotal: d.catalogTotal, monitored: d.monitored, operational: d.operational }))
       .catch(() => {})
-      .finally(() => setLoading(false))
-  }, [])
+  }, [meta])
 
-  // Keep in sync when URL params change
   useEffect(() => {
-    const q   = searchParams.get('q') || ''
-    const cat = searchParams.get('category') || 'all'
-    setSearch(q)
-    setCategory(cat)
-    setVisibleCount(9)
-  }, [searchParams])
-
-  // Debounced AI search
-  useEffect(() => {
-    if (searchDebounce.current) clearTimeout(searchDebounce.current)
-
-    if (!search.trim()) {
-      setAiResults(null)
-      setAiProvider(null)
-      return
-    }
-
-    setAiLoading(true)
-    searchDebounce.current = setTimeout(async () => {
+    clearTimeout(debounce.current)
+    if (!q) return
+    debounce.current = setTimeout(async () => {
       try {
-        const res = await fetch('/api/search', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ query: search, category }),
-        })
-        const data = await res.json()
-        if (data.results) {
-          setAiResults(data.results)
-          setAiProvider(data.provider)
-        }
+        const res = await fetch('/api/search', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ query: q }) })
+        const d = await res.json()
+        setSearch({ q, results: d.results || [], provider: d.provider })
       } catch {
-        setAiResults(null)
-      } finally {
-        setAiLoading(false)
+        setSearch({ q, results: [], provider: null })
       }
-    }, 350)
+    }, 400)
+    return () => clearTimeout(debounce.current)
+  }, [q])
 
-    return () => clearTimeout(searchDebounce.current)
-  }, [search, category])
+  function updateUrl(next) {
+    const merged = { q: query, category, sort, page: 1, ...next }
+    const p = new URLSearchParams()
+    if (merged.q) p.set('q', merged.q)
+    if (merged.category && merged.category !== 'all') p.set('category', merged.category)
+    if (merged.sort && merged.sort !== 'featured') p.set('sort', merged.sort)
+    if (merged.page > 1) p.set('page', String(merged.page))
+    router.replace(`/discover${p.toString() ? `?${p}` : ''}`, { scroll: false })
+  }
 
-  const filtered = useMemo(() => {
-    let result = aiResults ?? allApis
+  function goTo(p) {
+    updateUrl({ page: p })
+    topRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
 
-    if (!aiResults) {
-      if (category !== 'all') result = result.filter(a => a.category === category)
-      if (search.trim()) {
-        const q = search.toLowerCase()
-        result = result.filter(a =>
-          a.name.toLowerCase().includes(q) ||
-          a.desc.toLowerCase().includes(q) ||
-          a.tags.some(t => t.toLowerCase().includes(q))
-        )
-      }
-    } else if (category !== 'all') {
-      result = result.filter(a => a.category === category)
-    }
+  // Search results: filtered by category and paged in the browser
+  const searching = !!q && search.q !== q
+  const results = q && search.q ? search.results : null
+  const filtered = results ? (category === 'all' ? results : results.filter((a) => a.category === category)) : null
+  const resultPages = filtered ? Math.max(1, Math.ceil(filtered.length / PAGE_SIZE)) : 1
+  const resultPage = Math.min(page, resultPages)
 
-    if (sort === 'Top Rated') return [...result].sort((a, b) => b.rating - a.rating)
-    if (sort === 'A–Z')       return [...result].sort((a, b) => a.name.localeCompare(b.name))
-    if (sort === 'Z–A')       return [...result].sort((a, b) => b.name.localeCompare(a.name))
-    // Featured: isFeatured first, then by name
-    return [...result].sort((a, b) => (b.isFeatured ? 1 : 0) - (a.isFeatured ? 1 : 0) || a.name.localeCompare(b.name))
-  }, [search, category, sort, aiResults, allApis])
+  const data = listing.key === listKey ? listing.data : null
+  const list = q
+    ? (filtered ? filtered.slice((resultPage - 1) * PAGE_SIZE, resultPage * PAGE_SIZE) : null)
+    : data?.apis ?? null
+  const pages = q ? resultPages : data?.pages ?? 1
+  const current = q ? resultPage : data?.page ?? page
+
+  const categories = meta?.categories || []
+  const top = categories.slice(0, TOP_CATEGORIES)
+  const more = categories.slice(TOP_CATEGORIES)
+  const inMore = more.some((c) => c.id === category)
 
   return (
-    <div className={styles.page}>
-      {/* Hero */}
-      <section className={styles.hero}>
-        <motion.div
-          className={styles.heroInner}
-          initial={{ opacity: 0, y: 32 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.6 }}
-        >
-          <div className={styles.heroLabel}>
-            <span className={styles.aiDot} />
-            AI-Powered Discovery
-          </div>
-          <h1 className={styles.heroTitle}>Discover <span className={styles.heroGradient}>APIs</span></h1>
-          <p className={styles.heroSub}>
-            {loading ? 'Loading catalog…' : `Browse ${allApis.length} APIs`} with real-time health monitoring, ratings, and AI-powered search.
-          </p>
-
-          <div className={styles.searchWrap}>
-            <div className={styles.searchBox}>
-              <svg className={styles.searchIcon} width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/>
-              </svg>
-              <input
-                className={styles.searchInput}
-                type="text"
-                placeholder="Search APIs by name, category, or feature..."
-                value={search}
-                onChange={e => { setSearch(e.target.value); setVisibleCount(9) }}
-              />
-              <span className={styles.aiBadge}>
-                <span>✦</span> AI Search
-              </span>
-            </div>
-          </div>
-        </motion.div>
-      </section>
-
-      {/* Controls */}
-      <section className={styles.controls}>
-        <div className={styles.container}>
-          <div className={styles.controlsRow}>
-            <div className={styles.categoryPills}>
-              {CATEGORIES.map(cat => (
-                <button
-                  key={cat.value}
-                  className={`${styles.pill} ${category === cat.value ? styles.pillActive : ''}`}
-                  onClick={() => { setCategory(cat.value); setVisibleCount(9) }}
-                >
-                  {cat.label}
-                </button>
-              ))}
-            </div>
-            <div className={styles.sortWrap}>
-              <label className={styles.sortLabel}>Sort by</label>
-              <select
-                className={styles.sortSelect}
-                value={sort}
-                onChange={e => { setSort(e.target.value); setVisibleCount(9) }}
-              >
-                {SORT_OPTIONS.map(s => <option key={s} value={s}>{s}</option>)}
-              </select>
-            </div>
-          </div>
-
-          <div className={styles.resultsInfo}>
-            <span className={styles.resultCount}>
-              {aiLoading || loading ? '…' : filtered.length} APIs found
-            </span>
-            {search && <span className={styles.searchTerm}>for &quot;{search}&quot;</span>}
-            {aiProvider && !aiLoading && (
-              <span className={styles.aiBadge}>
-                <span>✦</span> via {aiProvider}
-              </span>
-            )}
+    <div className="page">
+      <div className="container">
+        <div className="page-header">
+          <div>
+            <h1>Discover APIs</h1>
+            <p>
+              {meta?.catalogTotal ? `${meta.catalogTotal.toLocaleString()} APIs` : 'APIs'} across payments, AI, messaging, maps and more, most popular first.
+              {meta?.monitored ? ` ${meta.monitored} are health-checked every 15 minutes${meta.operational != null ? `, ${meta.operational} operational right now` : ''}.` : ''}
+            </p>
           </div>
         </div>
-      </section>
 
-      {/* Grid */}
-      <section className={styles.gridSection}>
-        <div className={styles.container}>
-          {loading ? (
-            <div className={styles.grid}>
-              {[...Array(9)].map((_, i) => <Skeleton key={i} />)}
-            </div>
-          ) : filtered.length > 0 ? (
-            <>
-              <div className={styles.grid}>
-                {filtered.slice(0, visibleCount).map((api, i) => (
-                  <ApiCard key={api.id} api={api} index={i} />
-                ))}
-              </div>
-              {visibleCount < filtered.length && (
-                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8, marginTop: 40 }}>
-                  <button
-                    onClick={() => setVisibleCount(v => v + 9)}
-                    style={{
-                      padding: '12px 36px',
-                      borderRadius: 'var(--radius-full)',
-                      border: '1px solid var(--glass-border)',
-                      background: 'var(--glass-bg)',
-                      color: 'var(--text-primary)',
-                      fontSize: 14,
-                      fontWeight: 600,
-                      cursor: 'pointer',
-                      fontFamily: 'var(--font-sans)',
-                      transition: 'all 0.2s',
-                    }}
-                    onMouseEnter={e => { e.target.style.borderColor = 'var(--accent-primary)'; e.target.style.color = 'var(--accent-primary)' }}
-                    onMouseLeave={e => { e.target.style.borderColor = 'var(--glass-border)'; e.target.style.color = 'var(--text-primary)' }}
-                  >
-                    Show More
-                  </button>
-                  <span style={{ fontSize: 13, color: 'var(--text-muted)' }}>
-                    Showing {Math.min(visibleCount, filtered.length)} of {filtered.length} APIs
-                  </span>
-                </div>
-              )}
-            </>
-          ) : (
-            <div className={styles.emptyState}>
-              <div className={styles.emptyIcon}>🔍</div>
-              <h3 className={styles.emptyTitle}>No APIs found</h3>
-              <p className={styles.emptySub}>Try adjusting your search or filters.</p>
-              <button className={styles.resetBtn} onClick={() => { setSearch(''); setCategory('all') }}>
-                Reset Filters
-              </button>
-            </div>
+        <div className={styles.toolbar} ref={topRef} style={{ scrollMarginTop: 80 }}>
+          <SearchBox
+            value={query}
+            onChange={(v) => { setQuery(v); updateUrl({ q: v }) }}
+            onClear={() => { setQuery(''); updateUrl({ q: '' }) }}
+            searching={searching}
+          />
+          <select className={`select ${styles.sort}`} value={sort} onChange={(e) => updateUrl({ sort: e.target.value })} disabled={!!q} aria-label="Sort">
+            {Object.entries(SORTS).map(([k, label]) => <option key={k} value={k}>{q ? 'Best match' : label}</option>)}
+          </select>
+        </div>
+
+        <div className={styles.chips} role="group" aria-label="Category">
+          <button className="chip" aria-pressed={category === 'all'} onClick={() => updateUrl({ category: 'all' })}>
+            All <span className="count">{meta?.catalogTotal?.toLocaleString() ?? ''}</span>
+          </button>
+          {top.map((c) => (
+            <button key={c.id} className="chip" aria-pressed={category === c.id} onClick={() => updateUrl({ category: c.id })}>
+              {c.label} <span className="count">{c.count}</span>
+            </button>
+          ))}
+          {more.length > 0 && (
+            <select
+              className={`select ${styles.moreCats}`}
+              value={inMore ? category : ''}
+              onChange={(e) => updateUrl({ category: e.target.value || 'all' })}
+              aria-label="More categories"
+              data-active={inMore || undefined}
+            >
+              <option value="">More categories…</option>
+              {more.map((c) => <option key={c.id} value={c.id}>{c.label} ({c.count})</option>)}
+            </select>
           )}
         </div>
-      </section>
+
+        {results && (
+          <div className={styles.resultNote}>
+            {filtered.length} result{filtered.length === 1 ? '' : 's'} for “{q}”
+            <span className="subtle"> · {search.provider ? `ranked by ${search.provider === 'gemini' ? 'Gemini' : search.provider === 'groq' ? 'Groq' : search.provider} semantic search` : 'keyword match'}</span>
+          </div>
+        )}
+
+        {error && <div className="notice notice-warn" style={{ marginBottom: 16 }}>The catalog database is not reachable right now. Try again in a minute.</div>}
+
+        {!list ? (
+          <div className={styles.grid}>
+            {Array.from({ length: 9 }, (_, i) => (
+              <div key={i} className={`card ${styles.apiCard}`}>
+                <div className={styles.cardTop}><Skeleton w={36} h={36} /><Skeleton w="50%" /></div>
+                <Skeleton h={12} style={{ marginTop: 16 }} /><Skeleton w="70%" h={12} style={{ marginTop: 8 }} />
+              </div>
+            ))}
+          </div>
+        ) : list.length === 0 ? (
+          <EmptyState title="No APIs match" action={<button className="btn btn-secondary btn-sm" onClick={() => { setQuery(''); updateUrl({ q: '', category: 'all' }) }}>Clear filters</button>}>
+            Try fewer words, or describe the job you need done instead of a product name.
+          </EmptyState>
+        ) : (
+          <>
+            <div className={styles.grid}>
+              {list.map((api) => <ApiCard key={api.id} api={api} />)}
+            </div>
+            <Pagination page={current} pages={pages} onChange={goTo} label="Catalog pages" />
+          </>
+        )}
+      </div>
     </div>
   )
 }
 
 export default function DiscoverPage() {
-  return (
-    <Suspense fallback={
-      <div style={{ minHeight: '60vh', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-muted)' }}>
-        Loading...
-      </div>
-    }>
-      <DiscoverContent />
-    </Suspense>
-  )
+  return <Suspense><Discover /></Suspense>
 }

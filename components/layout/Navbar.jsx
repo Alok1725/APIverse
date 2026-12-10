@@ -1,193 +1,203 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef, useSyncExternalStore } from 'react'
 import Link from 'next/link'
-import Image from 'next/image'
 import { useRouter, usePathname } from 'next/navigation'
 import { useSession, signOut } from 'next-auth/react'
+import { Icon } from '@/components/ui'
+import { useTypeahead } from '@/components/search/Typeahead'
 import styles from './Navbar.module.css'
 
 const NAV_LINKS = [
   { label: 'Discover', href: '/discover' },
   { label: 'Observatory', href: '/observatory' },
-  { label: 'Playground', href: '/playground' },
-  { label: 'Compose', href: '/compose' },
   { label: 'Radar', href: '/radar' },
+  { label: 'Compose', href: '/compose' },
+  { label: 'Playground', href: '/playground' },
 ]
+
+export function Logo() {
+  return (
+    <Link href="/" className={styles.logo} aria-label="APIverse home">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden>
+        <rect x="1" y="1" width="22" height="22" rx="6" fill="currentColor" />
+        <path d="M5 12.5h3l2-4.5 3.5 8 2-3.5H19" stroke="var(--bg)" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+      <span>APIverse</span>
+    </Link>
+  )
+}
+
+// The theme lives on <html data-theme> (set before paint by the root layout) or follows the OS
+function subscribeTheme(onChange) {
+  const observer = new MutationObserver(onChange)
+  observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
+  const media = matchMedia('(prefers-color-scheme: light)')
+  media.addEventListener('change', onChange)
+  return () => { observer.disconnect(); media.removeEventListener('change', onChange) }
+}
+const readTheme = () => document.documentElement.dataset.theme || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark')
+
+function ThemeToggle() {
+  const theme = useSyncExternalStore(subscribeTheme, readTheme, () => null)
+  function toggle() {
+    const next = theme === 'light' ? 'dark' : 'light'
+    document.documentElement.dataset.theme = next
+    try { localStorage.setItem('theme', next) } catch {}
+  }
+  return (
+    <button className="btn btn-ghost btn-icon" onClick={toggle} aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} theme`} title="Toggle theme">
+      <Icon name={theme === 'light' ? 'moon' : 'sun'} />
+    </button>
+  )
+}
 
 function UserMenu({ session }) {
   const [open, setOpen] = useState(false)
-  const name = session?.user?.name || session?.user?.email?.split('@')[0] || 'User'
-  const image = session?.user?.image
-  const initial = name.charAt(0).toUpperCase()
+  const ref = useRef(null)
+  const name = session?.user?.name || session?.user?.email?.split('@')[0] || 'Account'
+
+  useEffect(() => {
+    if (!open) return
+    const close = (e) => { if (!ref.current?.contains(e.target)) setOpen(false) }
+    const esc = (e) => e.key === 'Escape' && setOpen(false)
+    document.addEventListener('mousedown', close)
+    document.addEventListener('keydown', esc)
+    return () => { document.removeEventListener('mousedown', close); document.removeEventListener('keydown', esc) }
+  }, [open])
 
   return (
-    <div className={styles.userMenu}>
-      <button className={styles.avatarBtn} onClick={() => setOpen(!open)} aria-label="User menu">
-        {image ? (
-          <img src={image} alt={name} className={styles.avatarImg} referrerPolicy="no-referrer" />
-        ) : (
-          <div className={styles.avatarInitial}>{initial}</div>
-        )}
-        <span className={styles.avatarName}>{name}</span>
-        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-          <polyline points="6 9 12 15 18 9" />
-        </svg>
+    <div className={styles.userMenu} ref={ref}>
+      <button className={styles.avatarBtn} onClick={() => setOpen(!open)} aria-expanded={open} aria-label="Account menu">
+        {session?.user?.image
+          // eslint-disable-next-line @next/next/no-img-element
+          ? <img src={session.user.image} alt="" className={styles.avatar} referrerPolicy="no-referrer" />
+          : <span className={styles.avatar}>{name.charAt(0).toUpperCase()}</span>}
       </button>
-
       {open && (
-        <>
-          <div className={styles.menuOverlay} onClick={() => setOpen(false)} />
-          <div className={styles.dropdown}>
-            <div className={styles.dropdownHeader}>
-              <div className={styles.dropdownName}>{name}</div>
-              <div className={styles.dropdownEmail}>{session?.user?.email}</div>
-            </div>
-            <div className={styles.dropdownDivider} />
-            <Link href="/dashboard" className={styles.dropdownItem} onClick={() => setOpen(false)}>
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
-              Dashboard
-            </Link>
-            <div className={styles.dropdownDivider} />
-            <button
-              className={`${styles.dropdownItem} ${styles.signOutItem}`}
-              onClick={() => { setOpen(false); signOut({ callbackUrl: '/' }) }}
-            >
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
-              Sign Out
-            </button>
+        <div className={styles.dropdown} role="menu">
+          <div className={styles.dropdownHeader}>
+            <div className={styles.dropdownName}>{name}</div>
+            <div className={styles.dropdownEmail}>{session?.user?.email}</div>
           </div>
-        </>
+          <Link href="/dashboard" className={styles.dropdownItem} onClick={() => setOpen(false)} role="menuitem">
+            <Icon name="grid" size={15} /> Dashboard
+          </Link>
+          <button className={styles.dropdownItem} onClick={() => signOut({ callbackUrl: '/' })} role="menuitem">
+            <Icon name="logout" size={15} /> Sign out
+          </button>
+        </div>
       )}
     </div>
   )
 }
 
 export default function Navbar() {
-  const [scrolled, setScrolled] = useState(false)
   const [mobileOpen, setMobileOpen] = useState(false)
-  const [searchQuery, setSearchQuery] = useState('')
+  const [q, setQ] = useState('')
   const { data: session, status } = useSession()
   const router = useRouter()
   const pathname = usePathname()
+  const searchRef = useRef(null)
+  const desktopAhead = useTypeahead(q, { onPick: () => setQ('') })
+  const mobileAhead = useTypeahead(mobileOpen ? q : '', { onPick: () => setQ('') })
 
+  // Close the mobile menu after navigating
+  const [menuPath, setMenuPath] = useState(pathname)
+  if (menuPath !== pathname) {
+    setMenuPath(pathname)
+    setMobileOpen(false)
+  }
   useEffect(() => {
-    const handleScroll = () => setScrolled(window.scrollY > 20)
-    window.addEventListener('scroll', handleScroll, { passive: true })
-    return () => window.removeEventListener('scroll', handleScroll)
+    document.body.style.overflow = mobileOpen ? 'hidden' : ''
+    return () => { document.body.style.overflow = '' }
+  }, [mobileOpen])
+
+  // "/" focuses search
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.key === '/' && !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) {
+        e.preventDefault()
+        searchRef.current?.focus()
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
   }, [])
 
-  useEffect(() => { setMobileOpen(false) }, [pathname])
-
-  const handleSearch = (e) => {
+  function onSearch(e) {
     e.preventDefault()
-    if (searchQuery.trim()) {
-      router.push(`/discover?q=${encodeURIComponent(searchQuery.trim())}`)
-      setSearchQuery('')
-    }
+    router.push(q.trim() ? `/discover?q=${encodeURIComponent(q.trim())}` : '/discover')
+    setQ('')
+    searchRef.current?.blur()
   }
 
+  const isActive = (href) => pathname === href || pathname.startsWith(href + '/')
+
   return (
-    <>
-      <nav className={`${styles.navbar} ${scrolled ? styles.scrolled : ''}`}>
-        <div className={styles.inner}>
-          {/* Logo */}
-          <Link href="/" className={styles.logo}>
-            <Image src="/logo.png" alt="APIverse" width={120} height={36} className={styles.logoImg} priority />
-          </Link>
+    <header className={styles.header}>
+      <nav className={styles.nav}>
+        <Logo />
 
-          {/* Desktop Nav */}
-          <nav className={styles.nav}>
-            {NAV_LINKS.map((link) => (
-              <Link
-                key={link.href}
-                href={link.href}
-                className={`${styles.navLink} ${pathname?.startsWith(link.href) ? styles.active : ''}`}
-              >
-                {link.label}
-              </Link>
-            ))}
-          </nav>
+        <ul className={styles.links}>
+          {NAV_LINKS.map((l) => (
+            <li key={l.href}>
+              <Link href={l.href} className={styles.link} aria-current={isActive(l.href) ? 'page' : undefined}>{l.label}</Link>
+            </li>
+          ))}
+        </ul>
 
-          {/* Search */}
-          <div className={styles.searchWrapper}>
-            <form onSubmit={handleSearch} className={styles.searchContainer}>
-              <svg className={styles.searchIcon} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <circle cx="11" cy="11" r="8" />
-                <line x1="21" y1="21" x2="16.65" y2="16.65" />
-              </svg>
-              <input
-                type="text"
-                className={styles.searchInput}
-                placeholder="Search APIs..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                aria-label="Search APIs"
-              />
-            </form>
-          </div>
+        <form className={styles.search} onSubmit={onSearch} role="search">
+          <Icon name="search" size={15} />
+          <input ref={searchRef} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search APIs" aria-label="Search APIs" {...desktopAhead.inputProps} />
+          <span className="kbd">/</span>
+          {desktopAhead.list}
+        </form>
 
-          {/* Right */}
-          <div className={styles.rightSection}>
-            {/* Auth state */}
-            {status === 'loading' ? (
-              <div className={styles.authSkeleton} />
-            ) : status === 'authenticated' ? (
-              <UserMenu session={session} />
-            ) : (
-              <>
-                <Link href="/signin" className={styles.signInBtn}>Sign In</Link>
-                <Link href="/signup" className={styles.signUpBtn}>Get Started</Link>
-              </>
-            )}
-
-            {/* Hamburger */}
-            <button
-              className={`${styles.hamburger} ${mobileOpen ? styles.open : ''}`}
-              onClick={() => setMobileOpen(!mobileOpen)}
-              aria-label="Toggle menu"
-              aria-expanded={mobileOpen}
-            >
-              <span className={styles.hamburgerLine} />
-              <span className={styles.hamburgerLine} />
-              <span className={styles.hamburgerLine} />
-            </button>
-          </div>
+        <div className={styles.actions}>
+          <ThemeToggle />
+          {status === 'loading' ? (
+            <span className={styles.avatar} style={{ opacity: 0.3 }} />
+          ) : session ? (
+            <UserMenu session={session} />
+          ) : (
+            <div className={styles.authBtns}>
+              <Link href="/signin" className="btn btn-ghost btn-sm">Sign in</Link>
+              <Link href="/signup" className="btn btn-primary btn-sm">Sign up</Link>
+            </div>
+          )}
+          <button className={`btn btn-ghost btn-icon ${styles.menuBtn}`} onClick={() => setMobileOpen(!mobileOpen)} aria-label="Menu" aria-expanded={mobileOpen}>
+            <Icon name={mobileOpen ? 'x' : 'menu'} size={18} />
+          </button>
         </div>
       </nav>
 
-      {/* Mobile Menu */}
-      <div className={`${styles.mobileMenu} ${mobileOpen ? styles.open : ''}`}>
-        {NAV_LINKS.map((link) => (
-          <Link key={link.href} href={link.href} className={styles.mobileNavLink}>{link.label}</Link>
-        ))}
-        <div className={styles.mobileDivider} />
-        <div className={styles.mobileActions}>
-          <form onSubmit={handleSearch} className={styles.searchContainer}>
-            <svg className={styles.searchIcon} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <circle cx="11" cy="11" r="8" />
-              <line x1="21" y1="21" x2="16.65" y2="16.65" />
-            </svg>
-            <input
-              type="text"
-              className={styles.searchInput}
-              placeholder="Search APIs..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-            />
+      {mobileOpen && (
+        <div className={styles.mobile}>
+          <form className={styles.mobileSearch} onSubmit={onSearch} role="search">
+            <Icon name="search" size={16} />
+            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search APIs" aria-label="Search APIs" {...mobileAhead.inputProps} />
+            {mobileAhead.list}
           </form>
-          {status === 'authenticated' ? (
-            <button
-              className={styles.signOutMobile}
-              onClick={() => signOut({ callbackUrl: '/' })}
-            >
-              Sign Out
-            </button>
-          ) : (
-            <Link href="/signin" className={styles.signInBtn} style={{ justifyContent: 'center' }}>Sign In</Link>
-          )}
+          {NAV_LINKS.map((l) => (
+            <Link key={l.href} href={l.href} className={styles.mobileLink} aria-current={isActive(l.href) ? 'page' : undefined}>{l.label}</Link>
+          ))}
+          <Link href="/status" className={styles.mobileLink}>Status</Link>
+          <div className={styles.mobileFooter}>
+            {session ? (
+              <>
+                <Link href="/dashboard" className="btn btn-secondary btn-block">Dashboard</Link>
+                <button className="btn btn-ghost btn-block" onClick={() => signOut({ callbackUrl: '/' })}>Sign out</button>
+              </>
+            ) : (
+              <>
+                <Link href="/signup" className="btn btn-primary btn-block">Create account</Link>
+                <Link href="/signin" className="btn btn-secondary btn-block">Sign in</Link>
+              </>
+            )}
+          </div>
         </div>
-      </div>
-    </>
+      )}
+    </header>
   )
 }

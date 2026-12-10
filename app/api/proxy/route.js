@@ -3,11 +3,40 @@
  * API keys stay in the browser session and are never logged or stored.
  */
 
-const BLOCKED_HOSTS = /^(localhost|127\.|10\.|172\.(1[6-9]|2\d|3[01])\.|192\.168\.)/i
+import { lookup } from 'node:dns/promises'
+import { BlockList, isIP } from 'node:net'
+import { auth as getSession } from '@/auth'
+import { dailyLimit, clientKey } from '@/lib/rateLimit'
+
+const DAILY = Number(process.env.PLAYGROUND_DAILY_LIMIT || 200)
+
+// Private, loopback, link-local and metadata ranges: never proxied
+const PRIVATE = new BlockList()
+for (const [net, bits] of [['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16],
+  ['172.16.0.0', 12], ['192.0.0.0', 24], ['192.168.0.0', 16], ['198.18.0.0', 15], ['224.0.0.0', 4], ['240.0.0.0', 4]]) {
+  PRIVATE.addSubnet(net, bits, 'ipv4')
+}
+// IPv4-mapped IPv6 (::ffff:a.b.c.d) is matched by the IPv4 rules above; adding ::ffff:0:0/96 here would block every IPv4 address
+for (const [net, bits] of [['::', 128], ['::1', 128], ['fc00::', 7], ['fe80::', 10]]) {
+  PRIVATE.addSubnet(net, bits, 'ipv6')
+}
+
+/** Resolve the host and refuse if any address is private (defeats DNS tricks like 127.0.0.1.nip.io). */
+async function isPublicHost(hostname) {
+  const host = hostname.replace(/^\[|\]$/g, '')
+  if (/^localhost$/i.test(host) || host.endsWith('.localhost') || host.endsWith('.internal')) return false
+  const addrs = isIP(host) ? [{ address: host, family: isIP(host) }] : await lookup(host, { all: true })
+  return addrs.length > 0 && addrs.every((a) => !PRIVATE.check(a.address, a.family === 6 ? 'ipv6' : 'ipv4'))
+}
 const MAX_RESPONSE_BYTES = 512 * 1024 // 512 KB
 const TIMEOUT_MS = 15_000
 
 export async function POST(request) {
+  const session = await getSession()
+  if (!session?.user) return Response.json({ error: 'Sign in to use the Playground' }, { status: 401 })
+  const quota = await dailyLimit('playground', session.user.email || clientKey(request), DAILY)
+  if (!quota.ok) return Response.json({ error: `Daily limit of ${DAILY} requests reached. Try again tomorrow.` }, { status: 429 })
+
   let body
   try {
     body = await request.json()
@@ -33,8 +62,12 @@ export async function POST(request) {
     return Response.json({ error: 'Only http/https URLs are allowed' }, { status: 400 })
   }
 
-  if (BLOCKED_HOSTS.test(parsed.hostname)) {
-    return Response.json({ error: 'Requests to private/internal hosts are not allowed' }, { status: 403 })
+  try {
+    if (!(await isPublicHost(parsed.hostname))) {
+      return Response.json({ error: 'Requests to private or internal addresses are not allowed' }, { status: 403 })
+    }
+  } catch {
+    return Response.json({ error: `Could not resolve host ${parsed.hostname}` }, { status: 400 })
   }
 
   // Build headers
@@ -66,7 +99,7 @@ export async function POST(request) {
       method: method.toUpperCase(),
       headers: outHeaders,
       signal: controller.signal,
-      redirect: 'follow',
+      redirect: 'manual',
     }
 
     if (reqBody && !['GET', 'HEAD'].includes(method.toUpperCase())) {
@@ -130,6 +163,7 @@ export async function POST(request) {
       size: sizeLabel,
       body: bodyText,
       headers: respHeaders,
+      remaining: quota.remaining,
     })
   } catch (err) {
     clearTimeout(timeoutId)

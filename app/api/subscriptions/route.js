@@ -1,95 +1,96 @@
 import { db } from '@/lib/db'
-import { auth } from '@/auth'
+import { currentUser, findApi, toCard, CARD_SELECT } from '@/lib/catalog'
 
-async function ensureUser(session) {
-  let user = await db.user.findUnique({ where: { email: session.user.email } })
-  if (!user) {
-    user = await db.user.upsert({
-      where: { email: session.user.email },
-      update: { name: session.user.name ?? undefined },
-      create: {
-        email: session.user.email,
-        name: session.user.name || session.user.email.split('@')[0],
-        emailVerified: new Date(),
-      },
-    })
+const ALERT_TYPES = ['downtime', 'breaking_change']
+const CHANNELS = ['email', 'webhook']
+
+function validWebhook(url) {
+  if (!url) return true
+  try {
+    const u = new URL(url)
+    return u.protocol === 'https:' && !/^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.)/.test(u.hostname)
+  } catch {
+    return false
   }
-  return user
 }
 
-// GET /api/subscriptions?apiSlug=stripe — returns whether the current user is subscribed
+const shape = (s) => ({
+  apiSlug: s.api?.slug,
+  api: s.api ? toCard(s.api) : undefined,
+  alertOn: s.alertOn,
+  channels: s.channels,
+  webhook: s.webhook,
+  isActive: s.isActive,
+})
+
+// GET /api/subscriptions?apiSlug=stripe → one subscription; without apiSlug → all of the user's
 export async function GET(request) {
-  const session = await auth()
-  if (!session?.user) return Response.json({ subscribed: false })
+  const user = await currentUser().catch(() => null)
+  const apiSlug = new URL(request.url).searchParams.get('apiSlug')
+  if (!user) return Response.json({ signedIn: false, subscribed: false, subscriptions: [] })
 
-  const { searchParams } = new URL(request.url)
-  const apiSlug = searchParams.get('apiSlug')
-  if (!apiSlug) return Response.json({ subscribed: false })
-
-  try {
-    const [user, api] = await Promise.all([
-      ensureUser(session),
-      db.api.findUnique({ where: { slug: apiSlug }, select: { id: true } }),
-    ])
-    if (!api) return Response.json({ subscribed: false })
-
-    const sub = await db.subscription.findUnique({
-      where: { userId_apiId: { userId: user.id, apiId: api.id } },
-    })
-    return Response.json({ subscribed: !!sub && sub.isActive })
-  } catch (err) {
-    console.error('[/api/subscriptions GET]', err)
-    return Response.json({ subscribed: false })
+  if (apiSlug) {
+    const api = await findApi(apiSlug, { select: { id: true } })
+    const sub = api && await db.subscription.findUnique({ where: { userId_apiId: { userId: user.id, apiId: api.id } } })
+    return Response.json({ signedIn: true, subscribed: !!sub?.isActive, subscription: sub ? shape(sub) : null })
   }
+
+  const subs = await db.subscription.findMany({
+    where: { userId: user.id, isActive: true },
+    orderBy: { createdAt: 'desc' },
+    include: { api: { select: CARD_SELECT } },
+  })
+  return Response.json({ signedIn: true, subscriptions: subs.map(shape) })
 }
 
-// POST /api/subscriptions — toggles subscription for { apiSlug }
+// POST /api/subscriptions { apiSlug }: toggle on/off
 export async function POST(request) {
-  const session = await auth()
-  if (!session?.user) {
-    return Response.json({ error: 'Sign in to subscribe' }, { status: 401 })
+  const user = await currentUser().catch(() => null)
+  if (!user) return Response.json({ error: 'Sign in to get alerts' }, { status: 401 })
+
+  const { apiSlug, timezone } = await request.json().catch(() => ({}))
+  // The morning summary goes out at 9:00 in this timezone
+  if (timezone && !user.timezone) {
+    try {
+      new Intl.DateTimeFormat('en', { timeZone: timezone })
+      await db.user.update({ where: { id: user.id }, data: { timezone: String(timezone).slice(0, 64) } })
+    } catch { /* unknown zone: keep default */ }
   }
+  const api = apiSlug ? await findApi(apiSlug, { select: { id: true } }) : null
+  if (!api) return Response.json({ error: 'API not found' }, { status: 404 })
 
-  let body
-  try { body = await request.json() } catch {
-    return Response.json({ error: 'Invalid JSON' }, { status: 400 })
+  const key = { userId_apiId: { userId: user.id, apiId: api.id } }
+  const existing = await db.subscription.findUnique({ where: key })
+  if (existing) {
+    const updated = await db.subscription.update({ where: key, data: { isActive: !existing.isActive } })
+    return Response.json({ subscribed: updated.isActive })
   }
+  await db.subscription.create({
+    data: { userId: user.id, apiId: api.id, alertOn: ALERT_TYPES, channels: ['email'], isActive: true },
+  })
+  return Response.json({ subscribed: true })
+}
 
-  const { apiSlug } = body
-  if (!apiSlug) return Response.json({ error: 'apiSlug required' }, { status: 400 })
+// PATCH /api/subscriptions { apiSlug, alertOn?, channels?, webhook? }: configure alerts
+export async function PATCH(request) {
+  const user = await currentUser().catch(() => null)
+  if (!user) return Response.json({ error: 'Sign in required' }, { status: 401 })
 
-  try {
-    const [user, api] = await Promise.all([
-      ensureUser(session),
-      db.api.findUnique({ where: { slug: apiSlug }, select: { id: true } }),
-    ])
-    if (!api) return Response.json({ error: 'API not found' }, { status: 404 })
+  const body = await request.json().catch(() => ({}))
+  const api = body.apiSlug ? await findApi(body.apiSlug, { select: { id: true } }) : null
+  if (!api) return Response.json({ error: 'API not found' }, { status: 404 })
+  if (!validWebhook(body.webhook)) return Response.json({ error: 'Webhook must be a public https:// URL' }, { status: 400 })
 
-    const existing = await db.subscription.findUnique({
-      where: { userId_apiId: { userId: user.id, apiId: api.id } },
-    })
+  const data = {}
+  if (Array.isArray(body.alertOn)) data.alertOn = body.alertOn.filter((a) => ALERT_TYPES.includes(a))
+  if (Array.isArray(body.channels)) data.channels = body.channels.filter((c) => CHANNELS.includes(c))
+  if ('webhook' in body) data.webhook = body.webhook?.trim() || null
 
-    if (existing) {
-      // Toggle active state
-      const updated = await db.subscription.update({
-        where: { userId_apiId: { userId: user.id, apiId: api.id } },
-        data: { isActive: !existing.isActive },
-      })
-      return Response.json({ subscribed: updated.isActive })
-    } else {
-      await db.subscription.create({
-        data: {
-          userId: user.id,
-          apiId: api.id,
-          alertOn: ['downtime', 'breaking_change'],
-          channels: ['email'],
-          isActive: true,
-        },
-      })
-      return Response.json({ subscribed: true })
-    }
-  } catch (err) {
-    console.error('[/api/subscriptions POST]', err)
-    return Response.json({ error: err.message }, { status: 500 })
-  }
+  const sub = await db.subscription.upsert({
+    where: { userId_apiId: { userId: user.id, apiId: api.id } },
+    update: data,
+    create: { userId: user.id, apiId: api.id, alertOn: data.alertOn ?? ALERT_TYPES, channels: data.channels ?? ['email'], webhook: data.webhook ?? null },
+    include: { api: { select: CARD_SELECT } },
+  })
+  return Response.json({ subscription: shape(sub) })
 }

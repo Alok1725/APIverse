@@ -26,6 +26,10 @@ next.config.ts
 .env.test.local
 .env.production
 .env.production.local
+!.env.example
+
+# ---- Local database (npm run db:local) ----
+/.pglite/
 
 # ---- Prisma ----
 prisma/*.db
@@ -74,3 +78,6 @@ $RECYCLE.BIN/
 .claude/
 CLAUDE.md
 AGENTS.md
+
+# ---- Editor ----
+.vscode/

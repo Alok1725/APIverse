@@ -1,230 +1,181 @@
 import Link from 'next/link'
-import styles from './api-ref.module.css'
+import styles from '../docs.module.css'
 
 export const metadata = {
-  title: 'API Reference — APIverse',
-  description: 'Complete REST API reference for the APIverse platform — search, proxy, compose, and health endpoints.',
+  title: 'API reference · APIverse',
+  description: 'Public JSON endpoints for the APIverse catalog, health data and releases.',
 }
+
+const CARD = `{
+  "id": "stripe",              // slug, used in every other endpoint
+  "name": "Stripe",
+  "category": "payments",
+  "categoryLabel": "Payments",
+  "desc": "The complete payments platform…",
+  "tags": ["payments", "billing"],
+  "domain": "stripe.com",
+  "status": "operational",     // operational | degraded | down | maintenance | unknown
+  "uptime": 100,               // % over 30 days, null if never checked
+  "latency": 329,              // average ms over 24 hours, null if never checked
+  "lastCheckedAt": "2026-12-09T18:00:03.353Z",
+  "rating": null,              // average review score, null without reviews
+  "reviewCount": 0,
+  "pricing": "usage",
+  "isFeatured": true
+}`
 
 const ENDPOINTS = [
   {
-    tag: 'Search',
-    color: '#6366f1',
-    routes: [
-      {
-        method: 'POST',
-        path: '/api/search',
-        summary: 'AI-powered semantic search over the API catalog',
-        desc: 'Accepts a natural-language query and returns a ranked list of matching APIs. Internally routes through Gemini → Groq → Ollama → Mock for the best available semantic ranking.',
-        request: {
-          query: { type: 'string', required: false, desc: 'Natural-language search query. Omit to return the full catalog.' },
-          category: { type: 'string', required: false, desc: 'Optional category filter (e.g. "Payments", "AI/ML"). Defaults to "All".' },
-        },
-        response: `{
-  "results": [ { "id": "stripe", "name": "Stripe", "category": "Payments", ... } ],
-  "provider": "gemini"   // AI provider used, or null if no query
-}`,
-        errors: ['400 — invalid JSON body'],
-      },
+    id: 'discover', method: 'GET', path: '/api/discover',
+    desc: 'The catalog, one page at a time, plus categories with counts.',
+    params: [
+      ['category', 'Optional category id, e.g. payments, ai, email.'],
+      ['sort', 'featured (default), uptime, latency, reviews or name.'],
+      ['page', 'Page number, from 1.'],
+      ['size', 'Results per page, 24 by default, at most 200.'],
+      ['monitored', 'Set to 1 for health-checked APIs only.'],
     ],
+    response: `{
+  "apis": [ /* API cards, see above */ ],
+  "total": 4332, "page": 1, "pages": 181, "pageSize": 24,
+  "categories": [{ "id": "payments", "label": "Payments", "count": 39 }]
+}`,
   },
   {
-    tag: 'Proxy',
-    color: '#10b981',
-    routes: [
-      {
-        method: 'POST',
-        path: '/api/proxy',
-        summary: 'Server-side HTTP proxy for the Playground',
-        desc: 'Proxies arbitrary HTTP requests server-side to eliminate CORS restrictions. API keys are sent directly to the target and are never logged. Requests to private/internal hosts are blocked. Response body is capped at 512 KB.',
-        request: {
-          method: { type: 'string', required: true, desc: 'HTTP method: GET, POST, PUT, PATCH, DELETE, HEAD.' },
-          url: { type: 'string', required: true, desc: 'Target URL (must be https:// or http://).' },
-          headers: { type: 'object', required: false, desc: 'Key-value map of request headers.' },
-          body: { type: 'string', required: false, desc: 'Raw request body string (JSON, form data, etc.).' },
-          auth: { type: 'object', required: false, desc: '{ type: "bearer"|"apikey"|"basic"|"none", value: string }' },
-        },
-        response: `{
-  "status": 200,
-  "statusText": "OK",
-  "time": 142,          // round-trip ms
-  "size": "2.4 KB",
-  "body": "{ ... }",   // pretty-printed if JSON
-  "headers": { "Content-Type": "application/json", ... }
+    id: 'suggest', method: 'GET', path: '/api/suggest',
+    desc: 'Name suggestions while typing: APIs whose name, or a word in it, starts with the text.',
+    params: [['q', 'The text typed so far, e.g. tw.']],
+    response: `{
+  "suggestions": [{ "id": "twilio", "name": "Twilio", "category": "Messaging", "domain": "twilio.com" }]
 }`,
-        errors: [
-          '400 — missing or invalid URL',
-          '403 — private/internal host blocked',
-          '408 — request timed out (>15s)',
-          '502 — target unreachable or returned an error',
-        ],
-      },
-    ],
   },
   {
-    tag: 'Compose',
-    color: '#8b5cf6',
-    routes: [
-      {
-        method: 'POST',
-        path: '/api/compose',
-        summary: 'AI workflow pipeline generation',
-        desc: 'Accepts a plain-English workflow description and returns a structured multi-step API pipeline with icons, colors, and action descriptions. Uses the AI gateway (Gemini → Groq → Ollama → Mock).',
-        request: {
-          description: { type: 'string', required: true, desc: 'Natural-language workflow description, e.g. "user signup flow with email and analytics".' },
-        },
-        response: `{
-  "steps": [
-    { "icon": "🔐", "api": "Auth0", "action": "Verify Session", "desc": "...", "color": "#6366f1" },
-    { "icon": "💳", "api": "Stripe", "action": "Create Customer", "desc": "...", "color": "#10b981" }
-  ],
-  "name": "User Signup Pipeline",
-  "description": "...",
-  "provider": "gemini"
+    id: 'search', method: 'POST', path: '/api/search',
+    desc: 'Search by meaning. Ranked with AI when available (60 requests per hour per IP), keyword matching otherwise.',
+    params: [['query', 'Body. What you are looking for, up to 200 characters.'], ['category', 'Body. Optional category id.']],
+    response: `{
+  "results": [ /* API cards, best match first */ ],
+  "provider": "gemini"         // gemini or groq; null when keyword matching was used
 }`,
-        errors: [
-          '400 — description missing or empty',
-          '422 — AI returned an unusable pipeline (try a more specific description)',
-          '500 — all AI providers failed',
-        ],
-      },
-    ],
   },
   {
-    tag: 'Auth',
-    color: '#f59e0b',
-    routes: [
-      {
-        method: 'GET / POST',
-        path: '/api/auth/[...nextauth]',
-        summary: 'NextAuth.js authentication handler',
-        desc: 'Handles all auth flows — credentials login, GitHub OAuth, and Google OAuth. Managed by NextAuth v5. Configure providers via GITHUB_CLIENT_ID, GOOGLE_CLIENT_ID environment variables.',
-        request: {},
-        response: `// Session object (JWT strategy)
-{
-  "user": {
-    "id": "demo-you@example.com",
-    "name": "you",
-    "email": "you@example.com",
-    "image": null
-  }
+    id: 'api', method: 'GET', path: '/api/apis/{slug}',
+    desc: 'Full details of one API: descriptions, links, pricing, features and capabilities.',
+    response: `{
+  "api": { "slug": "stripe", "name": "Stripe", "baseUrl": "https://api.stripe.com/v1", "docsUrl": "…", … },
+  "viewer": { "signedIn": false, "saved": false, "subscribed": false }
 }`,
-        errors: [
-          '401 — invalid credentials',
-          '302 — OAuth redirect flows',
-        ],
-      },
+  },
+  {
+    id: 'health', method: 'GET', path: '/api/health',
+    desc: 'Live health of one API with 30 days of daily history, the latest checks and incidents.',
+    params: [['apiId', 'Required. The API slug.']],
+    response: `{
+  "status": "operational",
+  "lastCheckedAt": "…",
+  "uptime30d": 100, "uptime90d": 100,
+  "avgLatency": 329, "p95Latency": 377,
+  "ssl": { "expiresAt": "2027-05-19T23:59:59.000Z", "issuer": "DigiCert, Inc." },
+  "sources": { "probe": "https://api.stripe.com/v1", "statusPage": null },
+  "days": [{ "day": "2026-12-09", "checks": 96, "status": "operational", "uptime": 100, "latency": 331 }],
+  "recent": [ /* latest checks with DNS, connect, TLS and TTFB timings */ ],
+  "incidents": [ /* last 90 days */ ]
+}`,
+  },
+  {
+    id: 'observatory', method: 'GET', path: '/api/observatory',
+    desc: 'Every API with its 30-day daily history, a summary and open incidents. Used by the Observatory page.',
+    response: `{
+  "apis": [ /* API cards, each with "days": [...] */ ],
+  "summary": { "total": 88, "operational": 86, "degraded": 1, "down": 0, "medianLatency": 522, "openIncidents": 1 },
+  "incidents": [ … ],
+  "lastCheckedAt": "…"
+}`,
+  },
+  {
+    id: 'changelog', method: 'GET', path: '/api/changelog',
+    desc: 'SDK releases across the catalog, newest first.',
+    params: [
+      ['type', 'Optional. breaking, deprecation or additive.'],
+      ['api', 'Optional. Only releases for this API slug.'],
+      ['limit', 'Optional. 1 to 100, default 40.'],
+      ['cursor', 'Optional. The nextCursor from the previous page.'],
     ],
+    response: `{
+  "entries": [{
+    "id": "…", "type": "breaking", "severity": "MAJOR",
+    "api": "Stripe", "apiSlug": "stripe", "title": "v18.0.0", "version": "18.0.0",
+    "summary": "…", "aiSummary": true, "date": "…", "url": "https://github.com/…"
+  }],
+  "nextCursor": "…",
+  "stats": { "last30d": 199, … }
+}`,
+  },
+  {
+    id: 'endpoints', method: 'GET', path: '/api/endpoints',
+    desc: 'Documented endpoints of one API, with parameters.',
+    params: [['apiId', 'Required. The API slug.']],
+    response: `{ "endpoints": [{ "method": "POST", "path": "/charges", "desc": "Create a charge", "params": [ … ] }] }`,
+  },
+  {
+    id: 'reviews', method: 'GET', path: '/api/reviews',
+    desc: 'User reviews of one API.',
+    params: [['apiId', 'Required. The API slug.']],
+    response: `{ "reviews": [ … ], "totalCount": 0, "avgRating": 0 }`,
+  },
+  {
+    id: 'stats', method: 'GET', path: '/api/stats',
+    desc: 'Catalog-wide numbers, as shown on the home page.',
+    response: `{ "total": 88, "monitored": 87, "operational": 86, "openIncidents": 1, "changes7d": 74, "breaking7d": 4, "checks24h": 261, … }`,
+  },
+  {
+    id: 'platform-status', method: 'GET', path: '/api/platform-status',
+    desc: 'Status of APIverse’s own services, as shown on the status page.',
+    response: `{ "overall": "operational", "components": [{ "id": "database", "name": "Database", "status": "operational", "detail": "…" }], "days": [ … ] }`,
   },
 ]
 
-const METHOD_COLORS = {
-  GET: '#10b981',
-  POST: '#6366f1',
-  PUT: '#f59e0b',
-  DELETE: '#ef4444',
-  PATCH: '#8b5cf6',
-  'GET / POST': '#6366f1',
-}
-
 export default function ApiReferencePage() {
   return (
-    <div className={styles.page}>
-      {/* Breadcrumb */}
-      <div className={styles.breadcrumb}>
-        <Link href="/docs" className={styles.breadLink}>Docs</Link>
-        <span className={styles.breadSep}>›</span>
-        <span className={styles.breadCurrent}>API Reference</span>
-      </div>
+    <div className="page container">
+      <div className={styles.layout}>
+        <nav className={styles.toc} aria-label="Endpoints">
+          <Link href="/docs" className={styles.tocTitle}>← Guide</Link>
+          <a href="#card">API card</a>
+          {ENDPOINTS.map((e) => <a key={e.id} href={`#${e.id}`}>{e.path.replace('/api/', '')}</a>)}
+        </nav>
 
-      {/* Hero */}
-      <section className={styles.hero}>
-        <div className={styles.heroLabel}>REST API</div>
-        <h1 className={styles.heroTitle}>API Reference</h1>
-        <p className={styles.heroSub}>
-          All server-side endpoints exposed by the APIverse platform.
-          Base URL: <code className={styles.inlineCode}>https://apiverse.dev</code>
-        </p>
+        <article className={styles.prose}>
+          <h1>API reference</h1>
+          <p className={styles.lead}>
+            The data behind APIverse is available as JSON. These endpoints need no key and allow cross-origin reads from servers.
+            Please cache responses: health data changes at most every 15 minutes and releases every 6 hours.
+          </p>
+          <p>Endpoints that change account data (saving APIs, alerts, Compose, the Playground) need a signed-in session and are not listed here.</p>
 
-        <div className={styles.authNote}>
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-            <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
-            <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
-          </svg>
-          All endpoints are unauthenticated unless noted. Rate limiting applies in production.
-        </div>
-      </section>
+          <h2 id="card">API card</h2>
+          <p>Most list endpoints return APIs in this shape:</p>
+          <pre className="code-block">{CARD}</pre>
 
-      {/* Endpoints */}
-      <div className={styles.content}>
-        {ENDPOINTS.map((group) => (
-          <section key={group.tag} className={styles.group}>
-            <div className={styles.groupHeader}>
-              <span className={styles.groupTag} style={{ background: group.color + '18', color: group.color, borderColor: group.color + '30' }}>
-                {group.tag}
-              </span>
-            </div>
-
-            {group.routes.map((route) => {
-              const methodColor = METHOD_COLORS[route.method] || '#6366f1'
-              return (
-                <div key={route.path} className={styles.routeCard}>
-                  <div className={styles.routeHeader}>
-                    <div className={styles.routeLeft}>
-                      <span
-                        className={styles.methodBadge}
-                        style={{ background: methodColor + '18', color: methodColor, borderColor: methodColor + '30' }}
-                      >
-                        {route.method}
-                      </span>
-                      <code className={styles.routePath}>{route.path}</code>
-                    </div>
-                    <p className={styles.routeSummary}>{route.summary}</p>
-                  </div>
-
-                  <p className={styles.routeDesc}>{route.desc}</p>
-
-                  {Object.keys(route.request).length > 0 && (
-                    <div className={styles.section}>
-                      <h4 className={styles.sectionTitle}>Request body</h4>
-                      <div className={styles.paramsTable}>
-                        <div className={styles.paramsHead}>
-                          <span>Field</span><span>Type</span><span>Required</span><span>Description</span>
-                        </div>
-                        {Object.entries(route.request).map(([name, info]) => (
-                          <div key={name} className={styles.paramRow}>
-                            <code className={styles.paramName}>{name}</code>
-                            <span className={styles.paramType}>{info.type}</span>
-                            <span style={{ color: info.required ? '#ef4444' : 'var(--text-muted)', fontSize: 12 }}>
-                              {info.required ? 'required' : 'optional'}
-                            </span>
-                            <span className={styles.paramDesc}>{info.desc}</span>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  <div className={styles.section}>
-                    <h4 className={styles.sectionTitle}>Response</h4>
-                    <pre className={styles.codeBlock}><code>{route.response}</code></pre>
-                  </div>
-
-                  {route.errors.length > 0 && (
-                    <div className={styles.section}>
-                      <h4 className={styles.sectionTitle}>Error codes</h4>
-                      <ul className={styles.errorList}>
-                        {route.errors.map((e) => (
-                          <li key={e} className={styles.errorItem}>{e}</li>
-                        ))}
-                      </ul>
-                    </div>
-                  )}
-                </div>
-              )
-            })}
-          </section>
-        ))}
+          <h2>Endpoints</h2>
+          {ENDPOINTS.map((e) => (
+            <section key={e.id} id={e.id} className={styles.endpoint} style={{ scrollMarginTop: 'calc(var(--nav-h) + 24px)' }}>
+              <div className={styles.endpointHead}>
+                <span className={styles.method}>{e.method}</span>
+                <code className={styles.path}>{e.path}</code>
+              </div>
+              <div className={styles.endpointBody}>
+                <p>{e.desc}</p>
+                {e.params && (
+                  <ul>
+                    {e.params.map(([k, v]) => <li key={k}><code>{k}</code>: {v}</li>)}
+                  </ul>
+                )}
+                <pre className="code-block">{e.response}</pre>
+              </div>
+            </section>
+          ))}
+        </article>
       </div>
     </div>
   )

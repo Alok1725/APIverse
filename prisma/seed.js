@@ -1671,162 +1671,28 @@ const APIS = [
   },
 ]
 
-// Sample reviews for top APIs
-const SAMPLE_REVIEWS = [
-  { slug: 'stripe', rating: 5, title: 'The gold standard for payments', body: 'Stripe has the best developer experience of any payment API. The documentation is excellent, the SDKs are well-maintained, and the dashboard is intuitive. Been using it for 4 years across multiple projects.' },
-  { slug: 'stripe', rating: 4, title: 'Excellent but can be pricey', body: 'Amazing API, superb docs, and great reliability. Pricing adds up quickly at scale but the quality justifies it for most use cases.' },
-  { slug: 'auth0', rating: 5, title: 'Solved all our auth headaches', body: 'We switched from a custom auth solution to Auth0 and never looked back. The MFA, social login, and SSO support are all first-class.' },
-  { slug: 'clerk', rating: 5, title: 'Best auth for Next.js', body: 'Clerk is incredible for Next.js projects. The drop-in components look great, the docs are comprehensive, and setup takes minutes.' },
-  { slug: 'resend', rating: 5, title: 'Perfect email API for devs', body: 'Finally an email API designed for developers. The React Email integration is genius and deliverability has been excellent.' },
-  { slug: 'openai', rating: 4, title: 'Powerful but rate limits are frustrating', body: 'The API is powerful and well-documented. Rate limits on the free/lower tiers can be frustrating during development, but production performance is solid.' },
-  { slug: 'groq', rating: 5, title: 'Insanely fast inference', body: 'Groq is genuinely transformative for latency-sensitive AI features. Getting 500 tokens/second from LLaMA 3 is mind-blowing. Free tier is generous.' },
-  { slug: 'google-gemini', rating: 4, title: 'Great free tier, solid performance', body: 'Gemini 1.5 Flash is excellent for price/performance. The 1M token context window is genuinely useful. Python SDK could be improved.' },
-  { slug: 'supabase', rating: 5, title: 'Firebase killer for Postgres lovers', body: 'Supabase gives you everything Firebase has but with the power of Postgres underneath. The Row Level Security is brilliant.' },
-  { slug: 'github-api', rating: 5, title: 'Rock solid, essential API', body: 'The GitHub API is comprehensive, well-documented, and reliable. The GraphQL API is particularly powerful for complex queries.' },
-  { slug: 'mistral', rating: 5, title: 'Best price-performance LLM', body: 'Mistral Large rivals GPT-4 at a fraction of the cost. Codestral for code tasks is exceptional. The team ships fast.' },
-  { slug: 'elevenlabs', rating: 5, title: 'Voices sound genuinely human', body: 'ElevenLabs voice cloning quality is unmatched. Used it for a podcast automation tool and the output was indistinguishable from real voices. Latency is the only gripe.' },
-  { slug: 'sentry', rating: 5, title: 'Caught bugs before users reported them', body: 'Sentry has saved us countless times. The AI-suggested fixes and performance monitoring are worth the subscription alone. Session replay is invaluable for debugging.' },
-  { slug: 'discord-api', rating: 4, title: 'Powerful but docs could be better', body: 'Discord API is feature-rich and the slash commands system is clean. Documentation has gaps but the community fills them in. Rate limits are reasonable for bots.' },
-  { slug: 'shopify', rating: 5, title: 'Best e-commerce API ecosystem', body: "Shopify's GraphQL Admin API is a joy to work with. The Storefront API for headless commerce is powerful. Great webhooks, excellent documentation, strong partner ecosystem." },
-  { slug: 'plaid', rating: 4, title: 'Reliable but expensive at scale', body: 'Plaid is the clear winner for bank connectivity. Link UI converts well, transaction data is clean, and the identity verification is solid. Pricing becomes painful at scale.' },
-  { slug: 'upstash', rating: 5, title: 'Serverless Redis done right', body: 'Upstash has replaced Elasticache for most of our edge use cases. Zero-cost idle is a game changer. The REST API for edge environments is the killer feature.' },
-  { slug: 'deepl', rating: 5, title: 'Noticeably better translations', body: 'Side-by-side tests with Google Translate show DeepL winning every time for European languages. The formality control feature is uniquely useful for B2B products.' },
-]
-
 async function main() {
-  console.log('🌱 Starting seed...')
+  console.log('Seeding API catalog...')
 
-  // Create a seed user for reviews
-  const seedUser = await prisma.user.upsert({
-    where: { email: 'seed@apiverse.dev' },
-    update: {},
-    create: {
-      email: 'seed@apiverse.dev',
-      name: 'APIverse Team',
-      emailVerified: new Date(),
-    },
-  })
-
-  console.log(`✅ Created seed user: ${seedUser.email}`)
-
-  // Seed APIs
-  const createdApis = {}
+  // Only catalog facts are seeded. Status, latency, uptime, incidents and
+  // changelogs come from the monitor service (monitor/), never from here.
+  const MONITOR_FIELDS = ['currentStatus', 'avgLatency', 'uptime30d', 'uptime90d']
 
   for (const apiData of APIS) {
-    const { currentStatus, avgLatency, uptime30d, uptime90d, isFeatured, isVerified, ...rest } = apiData
+    const data = { ...apiData, isFeatured: apiData.isFeatured ?? false, isVerified: apiData.isVerified ?? false }
+    for (const f of MONITOR_FIELDS) delete data[f]
+    // Clearbit's logo API is shut down; the UI derives logos from websiteUrl
+    delete data.logoUrl
 
-    const api = await prisma.api.upsert({
+    await prisma.api.upsert({
       where: { slug: apiData.slug },
-      update: {
-        currentStatus,
-        avgLatency,
-        uptime30d,
-        uptime90d,
-        isFeatured: isFeatured ?? false,
-        isVerified: isVerified ?? false,
-        ...rest,
-      },
-      create: {
-        currentStatus,
-        avgLatency,
-        uptime30d,
-        uptime90d,
-        isFeatured: isFeatured ?? false,
-        isVerified: isVerified ?? false,
-        ...rest,
-      },
-    })
-
-    createdApis[api.slug] = api
-
-    // Seed health logs for each API
-    const statuses = currentStatus === 'OPERATIONAL'
-      ? ['OPERATIONAL', 'OPERATIONAL', 'OPERATIONAL', 'OPERATIONAL', 'OPERATIONAL', 'DEGRADED']
-      : currentStatus === 'DEGRADED'
-        ? ['OPERATIONAL', 'DEGRADED', 'DEGRADED', 'OPERATIONAL', 'DEGRADED']
-        : ['DOWN', 'DOWN', 'DEGRADED', 'OPERATIONAL']
-
-    for (let i = 0; i < 12; i++) {
-      const statusIdx = Math.floor(Math.random() * statuses.length)
-      const status = statuses[statusIdx]
-      const baseLatency = avgLatency || 100
-      const jitter = Math.floor(Math.random() * baseLatency * 0.4) - baseLatency * 0.2
-
-      await prisma.healthLog.create({
-        data: {
-          apiId: api.id,
-          status,
-          latency: Math.max(10, baseLatency + jitter),
-          statusCode: status === 'DOWN' ? 503 : status === 'DEGRADED' ? 429 : 200,
-          checkedAt: new Date(Date.now() - i * 5 * 60 * 1000), // every 5 minutes back
-        },
-      }).catch(() => {}) // Ignore duplicates
-    }
-  }
-
-  console.log(`✅ Seeded ${APIS.length} APIs with health logs`)
-
-  // Seed reviews
-  for (const review of SAMPLE_REVIEWS) {
-    const api = createdApis[review.slug]
-    if (!api) continue
-
-    await prisma.review.upsert({
-      where: { apiId_userId: { apiId: api.id, userId: seedUser.id } },
-      update: {},
-      create: {
-        apiId: api.id,
-        userId: seedUser.id,
-        rating: review.rating,
-        title: review.title,
-        body: review.body,
-        isVerified: true,
-      },
+      update: data,
+      create: data,
     })
   }
 
-  console.log(`✅ Seeded ${SAMPLE_REVIEWS.length} reviews`)
-
-  // Seed changelogs for select APIs
-  const changelogEntries = [
-    { slug: 'stripe', version: '2024-12-18', title: 'New: Payment Links v2 with advanced customization', severity: 'MINOR', isBreaking: false },
-    { slug: 'openai', version: 'gpt-4o-2024-11-20', title: 'GPT-4o fine-tuning now available for all users', severity: 'MINOR', isBreaking: false },
-    { slug: 'openai', version: '2024-08-06', title: 'Structured outputs: enforce JSON schemas in responses', severity: 'MINOR', isBreaking: false },
-    { slug: 'auth0', version: '2.0.0', title: 'Next.js SDK v4: Breaking changes to session handling', severity: 'BREAKING', isBreaking: true },
-    { slug: 'supabase', version: '2.39.0', title: 'pgvector 0.7.0 upgrade — improved HNSW performance', severity: 'PATCH', isBreaking: false },
-    { slug: 'vercel', version: 'v4', title: 'AI SDK 4.0: New streaming UI components', severity: 'MAJOR', isBreaking: false },
-    { slug: 'mistral', version: '2024-11', title: 'Mistral Large 2 released with 128k context window', severity: 'MINOR', isBreaking: false },
-    { slug: 'elevenlabs', version: 'v2', title: 'Turbo v2.5 model: 75ms latency, 32 languages', severity: 'MINOR', isBreaking: false },
-    { slug: 'discord-api', version: 'v10', title: 'Breaking: Legacy username system fully deprecated', severity: 'BREAKING', isBreaking: true },
-    { slug: 'shopify', version: '2024-10', title: 'New: Combined Listings API for product variants', severity: 'MINOR', isBreaking: false },
-    { slug: 'sentry', version: '24.10', title: 'Autofix AI: Automated root cause analysis for errors', severity: 'MINOR', isBreaking: false },
-    { slug: 'upstash', version: '2024-09', title: 'Vector DB: Semantic search now GA', severity: 'MINOR', isBreaking: false },
-    { slug: 'twitter-api', version: 'v2', title: 'Breaking: Free tier limited to 1,500 tweets/month', severity: 'BREAKING', isBreaking: true },
-  ]
-
-  for (const entry of changelogEntries) {
-    const api = createdApis[entry.slug]
-    if (!api) continue
-
-    await prisma.changelog.create({
-      data: {
-        apiId: api.id,
-        version: entry.version,
-        title: entry.title,
-        description: `${entry.title}. See the full changelog for details.`,
-        severity: entry.severity,
-        isBreaking: entry.isBreaking,
-        publishedAt: new Date(Date.now() - Math.random() * 30 * 24 * 60 * 60 * 1000),
-      },
-    }).catch(() => {})
-  }
-
-  console.log(`✅ Seeded ${changelogEntries.length} changelog entries`)
-
-  console.log('\n🎉 Seed complete!')
-  console.log(`   APIs: ${APIS.length}`)
-  console.log(`   Reviews: ${SAMPLE_REVIEWS.length}`)
-  console.log(`   Changelogs: ${changelogEntries.length}`)
+  console.log(`Seeded ${APIS.length} APIs.`)
+  console.log('Next: run `npm run monitor:run all` to sync sources and collect real health + changelog data.')
 }
 
 main()

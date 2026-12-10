@@ -1,337 +1,201 @@
 'use client'
 
-import { useState, useEffect, useMemo } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
-import { motion, AnimatePresence } from 'framer-motion'
+import { ApiLogo, Icon, Skeleton, EmptyState, Stat } from '@/components/ui'
+import { timeAgo, formatDate } from '@/lib/format'
 import styles from './radar.module.css'
 
-const FILTER_OPTIONS = ['All Changes', 'Breaking', 'Deprecation', 'Additive']
+const TYPES = [
+  ['all', 'All releases'],
+  ['breaking', 'Breaking'],
+  ['deprecation', 'Deprecations'],
+  ['additive', 'Other releases'],
+]
 
-const TYPE_CONFIG = {
-  breaking:    { color: '#ef4444', bg: 'rgba(239,68,68,0.08)',    border: 'rgba(239,68,68,0.2)',    icon: '🔴', label: 'Breaking' },
-  deprecation: { color: '#f59e0b', bg: 'rgba(245,158,11,0.08)',   border: 'rgba(245,158,11,0.2)',   icon: '⚠️', label: 'Deprecation' },
-  additive:    { color: '#10b981', bg: 'rgba(16,185,129,0.08)',   border: 'rgba(16,185,129,0.2)',   icon: '✅', label: 'Additive' },
+function dayLabel(date) {
+  const d = new Date(date)
+  const today = new Date()
+  const y = new Date(); y.setDate(today.getDate() - 1)
+  if (d.toDateString() === today.toDateString()) return 'Today'
+  if (d.toDateString() === y.toDateString()) return 'Yesterday'
+  return formatDate(d, { weekday: 'long', month: 'short', day: 'numeric' })
 }
 
-function Skeleton({ height = 120 }) {
-  return (
-    <div style={{
-      height, borderRadius: 12, marginBottom: 12,
-      background: 'linear-gradient(90deg, rgba(255,255,255,0.04) 25%, rgba(255,255,255,0.08) 50%, rgba(255,255,255,0.04) 75%)',
-      backgroundSize: '200% 100%',
-      animation: 'shimmer 1.4s infinite',
-    }} />
-  )
-}
+function AlertForm() {
+  const [email, setEmail] = useState('')
+  const [type, setType] = useState('breaking')
+  const [state, setState] = useState({ status: 'idle', msg: '' })
 
-function ChangeCard({ change, index }) {
-  const [subscribed, setSubscribed] = useState(false)
-  const [subLoading, setSubLoading] = useState(false)
-  const config = TYPE_CONFIG[change.type] || TYPE_CONFIG.additive
-
-  async function handleSubscribe() {
-    setSubLoading(true)
-    try {
-      const res = await fetch('/api/subscriptions', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ apiSlug: change.apiSlug }),
-      })
-      const data = await res.json()
-      if (res.status === 401) {
-        window.location.href = '/signin'
-        return
-      }
-      if (res.ok) setSubscribed(data.subscribed)
-    } catch {
-      // silent fail — button stays in current state
-    } finally {
-      setSubLoading(false)
-    }
+  async function submit(e) {
+    e.preventDefault()
+    setState({ status: 'sending', msg: '' })
+    const res = await fetch('/api/alerts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, alertType: type, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone }) })
+    const d = await res.json().catch(() => ({}))
+    if (!res.ok) return setState({ status: 'error', msg: d.error || 'Could not subscribe.' })
+    setState({
+      status: 'done',
+      msg: d.emailDelivery
+        ? 'Subscribed. Matching changes arrive in one email at 9:00 your time, only on days there are any.'
+        : 'Subscribed. Email delivery is not switched on yet on this server, so alerts will start once it is.',
+    })
+    setEmail('')
   }
 
   return (
-    <motion.div
-      className={styles.changeCard}
-      initial={{ opacity: 0, y: 20 }}
-      whileInView={{ opacity: 1, y: 0 }}
-      viewport={{ once: true }}
-      transition={{ duration: 0.35, delay: index * 0.06 }}
-      style={{ borderLeftColor: config.color }}
-    >
-      <div className={styles.cardTop}>
-        <div className={styles.cardLeft}>
-          <span
-            className={styles.severityBadge}
-            style={{ background: config.bg, color: config.color, borderColor: config.border }}
-          >
-            {config.icon} {config.label}
-          </span>
-          <div className={styles.apiRow}>
-            <span className={styles.apiIcon}>{change.icon}</span>
-            <Link href={`/discover/${change.apiSlug}`} className={styles.apiName} style={{ textDecoration: 'none', color: 'inherit' }}>
-              {change.api}
-            </Link>
-            <span className={styles.version}>v: {change.version}</span>
-          </div>
+    <div className="card card-pad">
+      <div className={styles.sideTitle}><Icon name="bell" size={15} /> Email alerts</div>
+      <p className="small" style={{ marginBottom: 14 }}>One email at 9:00 your time when breaking changes ship anywhere in the catalog, and nothing on quiet days. For alerts on specific APIs, open the API and turn on alerts.</p>
+      <form onSubmit={submit}>
+        <div className="field">
+          <label className="label" htmlFor="alert-email">Email</label>
+          <input id="alert-email" type="email" required className="input" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@company.com" />
         </div>
-        <div className={styles.cardRight}>
-          <span className={styles.date}>{change.date}</span>
-          <button
-            className={`${styles.subscribeBtn} ${subscribed ? styles.subscribedBtn : ''}`}
-            onClick={handleSubscribe}
-            disabled={subLoading}
-          >
-            {subLoading ? '…' : subscribed ? '✓ Subscribed' : '+ Subscribe'}
-          </button>
-        </div>
-      </div>
-
-      <h3 className={styles.changeTitle}>{change.title}</h3>
-      <p className={styles.changeDesc}>{change.desc}</p>
-    </motion.div>
+        <fieldset className={styles.radios}>
+          <legend className="label">Send me</legend>
+          {[['breaking', 'Breaking changes only'], ['deprecation', 'Deprecations only'], ['all', 'Breaking + deprecations, and a weekly digest']].map(([k, label]) => (
+            <label key={k} className={styles.radio}>
+              <input type="radio" name="type" value={k} checked={type === k} onChange={() => setType(k)} /> {label}
+            </label>
+          ))}
+        </fieldset>
+        <button className="btn btn-primary btn-block" disabled={state.status === 'sending'}>{state.status === 'sending' ? 'Subscribing…' : 'Subscribe'}</button>
+        {state.msg && <p className={`small ${state.status === 'error' ? 'error-text' : ''}`} style={{ marginTop: 10 }}>{state.msg}</p>}
+      </form>
+    </div>
   )
 }
 
 export default function RadarPage() {
-  const [entries, setEntries]       = useState([])
-  const [loading, setLoading]       = useState(true)
-  const [activeFilter, setActiveFilter] = useState('All Changes')
-  const [alertModal, setAlertModal]   = useState(false)
-  const [alertEmail, setAlertEmail]   = useState('')
-  const [alertType, setAlertType]     = useState('all')
-  const [alertDone, setAlertDone]     = useState(false)
-  const [alertLoading, setAlertLoading] = useState(false)
-  const [alertError, setAlertError]   = useState(null)
-  const [visibleCount, setVisibleCount] = useState(5)
-
-  useEffect(() => { setVisibleCount(5) }, [activeFilter])
+  const [type, setType] = useState('all')
+  const [api, setApi] = useState('')
+  const [apis, setApis] = useState([])
+  // Entries are stored with the filter they were loaded for, so a filter change shows the loading state
+  const [feed, setFeed] = useState({ key: null, entries: null })
+  const key = `${type}|${api}`
+  const entries = feed.key === key ? feed.entries : null
+  const [meta, setMeta] = useState(null)
+  const [cursor, setCursor] = useState(null)
+  const [loadingMore, setLoadingMore] = useState(false)
 
   useEffect(() => {
-    fetch('/api/changelog')
-      .then(r => r.json())
-      .then(d => setEntries(d.entries || []))
-      .catch(() => {})
-      .finally(() => setLoading(false))
+    fetch('/api/discover?monitored=1&sort=name&size=200').then((r) => r.json()).then((d) => setApis((d.apis || []).map((a) => ({ id: a.id, name: a.name })))).catch(() => {})
   }, [])
 
-  async function handleAlertSubmit(e) {
-    e.preventDefault()
-    if (!alertEmail.trim()) return
-    setAlertLoading(true)
-    setAlertError(null)
-    try {
-      const res = await fetch('/api/alerts', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: alertEmail, alertType }),
-      })
-      const data = await res.json()
-      if (!res.ok) throw new Error(data.error || 'Failed to subscribe')
-      setAlertDone(true)
-      setTimeout(() => {
-        setAlertModal(false)
-        setAlertDone(false)
-        setAlertEmail('')
-        setAlertType('all')
-      }, 2500)
-    } catch (err) {
-      setAlertError(err.message)
-    } finally {
-      setAlertLoading(false)
-    }
+  const query = useCallback((c) => {
+    const p = new URLSearchParams({ limit: '30' })
+    if (type !== 'all') p.set('type', type)
+    if (api) p.set('api', api)
+    if (c) p.set('cursor', c)
+    return fetch(`/api/changelog?${p}`).then((r) => r.json())
+  }, [type, api])
+
+  useEffect(() => {
+    query().then((d) => { setFeed({ key, entries: d.entries || [] }); setCursor(d.nextCursor); setMeta({ stats: d.stats, lastCheckedAt: d.lastCheckedAt }) })
+      .catch(() => setFeed({ key, entries: [] }))
+  }, [query, key])
+
+  async function more() {
+    setLoadingMore(true)
+    const d = await query(cursor).catch(() => ({}))
+    setFeed((f) => ({ ...f, entries: [...(f.entries || []), ...(d.entries || [])] }))
+    setCursor(d.nextCursor)
+    setLoadingMore(false)
   }
 
-  const filtered = useMemo(() => {
-    if (activeFilter === 'All Changes') return entries
-    return entries.filter(c => c.type === activeFilter.toLowerCase())
-  }, [entries, activeFilter])
-
-  const counts = useMemo(() => ({
-    total: entries.length,
-    breaking: entries.filter(c => c.type === 'breaking').length,
-    deprecation: entries.filter(c => c.type === 'deprecation').length,
-  }), [entries])
+  const groups = useMemo(() => {
+    const out = []
+    for (const e of entries || []) {
+      const label = dayLabel(e.date)
+      if (!out.length || out[out.length - 1].label !== label) out.push({ label, items: [] })
+      out[out.length - 1].items.push(e)
+    }
+    return out
+  }, [entries])
 
   return (
-    <div className={styles.page}>
-      <div className={styles.container}>
-
-        {/* Header */}
-        <motion.div
-          className={styles.pageHeader}
-          initial={{ opacity: 0, y: 24 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.5 }}
-        >
+    <div className="page">
+      <div className="container">
+        <div className="page-header">
           <div>
-            <div className={styles.headerLabel}>
-              <span className={styles.radarDot} />
-              Change Feed
+            <h1>Radar</h1>
+            <p>Every release of the official SDKs for APIs in the catalog, flagged when it breaks or deprecates something.</p>
+          </div>
+          {meta?.lastCheckedAt && <span className="small subtle">Feeds checked {timeAgo(meta.lastCheckedAt)}</span>}
+        </div>
+
+        <div className={styles.stats}>
+          <Stat label="Releases, last 30 days" value={meta ? meta.stats?.last30d ?? '—' : <Skeleton w={40} h={24} />} />
+          <Stat label="Breaking changes" value={meta ? meta.stats?.breaking30d ?? '—' : <Skeleton w={40} h={24} />} tone={meta?.stats?.breaking30d ? 'bad' : undefined} />
+          <Stat label="Deprecations" value={meta ? meta.stats?.deprecations30d ?? '—' : <Skeleton w={40} h={24} />} tone={meta?.stats?.deprecations30d ? 'warn' : undefined} />
+        </div>
+
+        <div className={styles.layout}>
+          <div>
+            <div className={styles.toolbar}>
+              <div className={styles.types} role="group" aria-label="Release type">
+                {TYPES.map(([k, label]) => <button key={k} className="chip" aria-pressed={type === k} onClick={() => setType(k)}>{label}</button>)}
+              </div>
+              <select className="select" style={{ width: 200 }} value={api} onChange={(e) => setApi(e.target.value)} aria-label="Filter by API">
+                <option value="">All APIs</option>
+                {apis.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+              </select>
             </div>
-            <h1 className={styles.pageTitle}>Change Radar</h1>
-            <p className={styles.pageSubtitle}>
-              Breaking changes, deprecations, and new additions tracked from the database.
-            </p>
-          </div>
-          <div className={styles.headerStats}>
-            {[
-              { label: 'Total Entries', value: loading ? '—' : counts.total,       color: 'var(--accent-primary)' },
-              { label: 'Breaking',      value: loading ? '—' : counts.breaking,    color: 'var(--accent-danger)' },
-              { label: 'Deprecations',  value: loading ? '—' : counts.deprecation, color: 'var(--accent-warning)' },
-            ].map(s => (
-              <div key={s.label} className={styles.headerStat}>
-                <div className={styles.headerStatValue} style={{ color: s.color }}>{s.value}</div>
-                <div className={styles.headerStatLabel}>{s.label}</div>
-              </div>
-            ))}
-          </div>
-        </motion.div>
 
-        {/* Filter Pills */}
-        <div className={styles.filterRow}>
-          {FILTER_OPTIONS.map(f => (
-            <button
-              key={f}
-              className={`${styles.filterPill} ${activeFilter === f ? styles.filterPillActive : ''}`}
-              onClick={() => setActiveFilter(f)}
-            >
-              {f === 'Breaking' && '🔴 '}
-              {f === 'Deprecation' && '⚠️ '}
-              {f === 'Additive' && '✅ '}
-              {f}
-            </button>
-          ))}
-        </div>
-
-        {/* Feed */}
-        <div className={styles.feed}>
-          {loading ? (
-            [...Array(4)].map((_, i) => <Skeleton key={i} />)
-          ) : filtered.length > 0 ? (
-            <>
-              {filtered.slice(0, visibleCount).map((change, i) => (
-                <ChangeCard key={change.id} change={change} index={i} />
-              ))}
-              {filtered.length > visibleCount && (
-                <button
-                  className={styles.showMoreBtn}
-                  onClick={() => setVisibleCount(v => v + 5)}
-                >
-                  Show {Math.min(5, filtered.length - visibleCount)} more
-                  <span className={styles.showMoreCount}>({filtered.length - visibleCount} remaining)</span>
-                </button>
-              )}
-            </>
-          ) : (
-            <motion.div
-              className={styles.emptyState}
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-            >
-              <div className={styles.emptyIcon}>{entries.length === 0 ? '📭' : '🎉'}</div>
-              <h3 className={styles.emptyTitle}>
-                {entries.length === 0 ? 'No changelog entries yet' : `No ${activeFilter} found`}
-              </h3>
-              <p className={styles.emptySub}>
-                {entries.length === 0
-                  ? 'Changelog entries will appear here as APIs update.'
-                  : 'There are no changes matching this filter right now.'}
-              </p>
-            </motion.div>
-          )}
-        </div>
-
-        {/* Subscribe Banner */}
-        <motion.div
-          className={styles.subscribeBanner}
-          initial={{ opacity: 0, y: 20 }}
-          whileInView={{ opacity: 1, y: 0 }}
-          viewport={{ once: true }}
-        >
-          <div className={styles.bannerIcon}>📡</div>
-          <div className={styles.bannerContent}>
-            <h3 className={styles.bannerTitle}>Never miss a breaking change</h3>
-            <p className={styles.bannerText}>Get instant alerts for APIs you use via email, Slack, or webhook.</p>
-          </div>
-          <button className={styles.bannerBtn} onClick={() => setAlertModal(true)}>Set Up Alerts →</button>
-        </motion.div>
-
-      </div>
-
-      {/* Alerts Modal */}
-      <AnimatePresence>
-        {alertModal && (
-          <>
-            <motion.div
-              className={styles.modalOverlay}
-              initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-              onClick={() => setAlertModal(false)}
-            />
-            <motion.div
-              className={styles.modal}
-              initial={{ opacity: 0, scale: 0.95, y: 16 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.95, y: 16 }}
-              transition={{ duration: 0.2 }}
-            >
-              <div className={styles.modalHeader}>
-                <h3 className={styles.modalTitle}>📡 Set Up Change Alerts</h3>
-                <button className={styles.modalClose} onClick={() => setAlertModal(false)}>✕</button>
-              </div>
-
-              {alertDone ? (
-                <div className={styles.alertSuccess}>
-                  <div style={{ fontSize: 32 }}>✅</div>
-                  <div>You&apos;re subscribed! We&apos;ll email you when breaking changes are detected.</div>
-                </div>
-              ) : (
-                <form onSubmit={handleAlertSubmit} className={styles.alertForm}>
-                  <p className={styles.alertDesc}>
-                    Get notified by email when breaking changes, deprecations, or new additions are detected.
-                  </p>
-                  <div className={styles.alertField}>
-                    <label className={styles.alertLabel}>Email address</label>
-                    <input
-                      type="email"
-                      className={styles.alertInput}
-                      placeholder="you@example.com"
-                      value={alertEmail}
-                      onChange={e => setAlertEmail(e.target.value)}
-                      required
-                    />
-                  </div>
-                  <div className={styles.alertField}>
-                    <label className={styles.alertLabel}>Alert me for</label>
-                    <div className={styles.alertOptions}>
-                      {[
-                        { value: 'all',         label: 'All changes' },
-                        { value: 'breaking',    label: '🔴 Breaking only' },
-                        { value: 'deprecation', label: '⚠️ Deprecations' },
-                      ].map(opt => (
-                        <button
-                          key={opt.value}
-                          type="button"
-                          className={`${styles.alertOption} ${alertType === opt.value ? styles.alertOptionActive : ''}`}
-                          onClick={() => setAlertType(opt.value)}
-                        >
-                          {opt.label}
-                        </button>
+            {!entries ? (
+              <div className="stack gap-3">{Array.from({ length: 5 }, (_, i) => <Skeleton key={i} h={72} />)}</div>
+            ) : entries.length === 0 ? (
+              <EmptyState title="No releases match">Try another filter. New releases appear here within six hours of being published.</EmptyState>
+            ) : (
+              <>
+                {groups.map((g) => (
+                  <section key={g.label} className={styles.group}>
+                    <h2 className={styles.groupLabel}>{g.label}</h2>
+                    <div className="card">
+                      {g.items.map((e) => (
+                        <article key={e.id} className={styles.entry}>
+                          <Link href={`/discover/${e.apiSlug}`} aria-label={e.api}><ApiLogo domain={e.domain} name={e.api} size={32} /></Link>
+                          <div className={styles.entryBody}>
+                            <div className={styles.entryHead}>
+                              <Link href={`/discover/${e.apiSlug}`} className={styles.apiName}>{e.api}</Link>
+                              <code className={styles.version}>{e.version}</code>
+                              {e.type === 'breaking' && <span className="badge badge-bad">Breaking</span>}
+                              {e.type === 'deprecation' && <span className="badge badge-warn">Deprecation</span>}
+                            </div>
+                            <p className={styles.summary}>{e.summary}</p>
+                            <div className={styles.entryFoot}>
+                              {e.aiSummary && <span className="tiny subtle">AI summary</span>}
+                              {e.url && <a href={e.url} target="_blank" rel="noreferrer" className="tiny link">Release notes <Icon name="external" size={11} style={{ display: 'inline' }} /></a>}
+                            </div>
+                          </div>
+                          <time className="tiny subtle" dateTime={e.date}>{new Date(e.date).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}</time>
+                        </article>
                       ))}
                     </div>
+                  </section>
+                ))}
+                {cursor && (
+                  <div style={{ textAlign: 'center', marginTop: 8 }}>
+                    <button className="btn btn-secondary" onClick={more} disabled={loadingMore}>{loadingMore ? 'Loading…' : 'Load older releases'}</button>
                   </div>
-                  {alertError && (
-                    <div style={{ color: '#ef4444', fontSize: 13, marginBottom: 8 }}>{alertError}</div>
-                  )}
-                  <button type="submit" className={styles.alertSubmit} disabled={alertLoading}>
-                    {alertLoading ? 'Subscribing…' : 'Subscribe to Alerts'}
-                  </button>
-                </form>
-              )}
-            </motion.div>
-          </>
-        )}
-      </AnimatePresence>
+                )}
+              </>
+            )}
+          </div>
+
+          <aside className={styles.side}>
+            <AlertForm />
+            <div className="card card-pad">
+              <div className={styles.sideTitle}>How releases are classified</div>
+              <ul className={styles.legend}>
+                <li><span className="badge badge-bad">Breaking</span> a new major version, or release notes that explicitly announce breaking changes</li>
+                <li><span className="badge badge-warn">Deprecation</span> release notes that deprecate or sunset something</li>
+                <li><span className="badge">Release</span> anything else: features and fixes</li>
+              </ul>
+            </div>
+          </aside>
+        </div>
+      </div>
     </div>
   )
 }

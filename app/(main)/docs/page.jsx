@@ -1,219 +1,132 @@
-'use client'
-
-import { useState, useMemo, useEffect } from 'react'
 import Link from 'next/link'
 import styles from './docs.module.css'
 
-const steps = [
-  { num: 1, title: 'Explore APIs', desc: 'Search the catalog using natural language or filters. Find any API by category, provider, or feature.' },
-  { num: 2, title: 'Test in Playground', desc: 'Fire live requests in the browser with full Monaco Editor support. Generate code snippets automatically.' },
-  { num: 3, title: 'Monitor Health', desc: 'Add APIs to your watchlist and track uptime, latency, and error rates over time.' },
-  { num: 4, title: 'Set Up Alerts', desc: 'Configure webhooks or email notifications for downtime, breaking changes, and performance regressions.' },
-]
+export const metadata = {
+  title: 'Docs · APIverse',
+  description: 'How APIverse works: health checks, release tracking, alerts, Compose and the Playground.',
+}
 
-const docSections = [
-  { icon: '🚀', title: 'Getting Started', desc: 'Quick setup guide to get APIverse running locally or use the hosted version in minutes.', link: '#' },
-  { icon: '📖', title: 'API Reference', desc: 'Full reference for all REST endpoints exposed by the APIverse backend, with request/response schemas.', link: '/docs/api' },
-  { icon: '🤖', title: 'AI Gateway', desc: 'How to use the multi-provider AI gateway — Gemini, Groq, and Ollama — for API summarization and code generation.', link: '#' },
-  { icon: '🔔', title: 'Webhooks', desc: 'Set up outbound webhooks for health events, breaking change detection, and status updates.', link: '#' },
-  { icon: '🧰', title: 'SDKs', desc: 'Official JavaScript/TypeScript client and community-maintained SDKs for Python, Go, and Ruby.', link: '#' },
-  { icon: '🔐', title: 'Authentication', desc: 'OAuth2, API key management, rate limits, and scopes. Secure your APIverse integration.', link: '#' },
-]
-
-const guides = [
-  { icon: '🔍', title: 'Your first API search — a complete walkthrough', href: '/discover' },
-  { icon: '💡', title: 'Understanding API health scores and what they mean', href: '/observatory' },
-  { icon: '📊', title: 'Setting up uptime monitoring for a production API', href: '/radar' },
-  { icon: '🛠️', title: 'Using the AI Playground to generate integration code', href: '/playground' },
+const TOC = [
+  ['discover', 'Finding APIs'],
+  ['health', 'Health data'],
+  ['releases', 'Release radar'],
+  ['alerts', 'Alerts'],
+  ['webhooks', 'Webhooks'],
+  ['compose', 'Compose'],
+  ['playground', 'Playground'],
+  ['limits', 'Limits'],
+  ['api', 'Public API'],
 ]
 
 export default function DocsPage() {
-  const [query, setQuery]     = useState('')
-  const [catalog, setCatalog] = useState([])
-
-  useEffect(() => {
-    fetch('/api/discover')
-      .then(r => r.json())
-      .then(d => setCatalog(d.apis || []))
-      .catch(() => {})
-  }, [])
-
-  const q = query.trim().toLowerCase()
-
-  // Search the live API catalog
-  const apiResults = useMemo(() => {
-    if (!q) return []
-    return catalog.filter(api =>
-      api.name.toLowerCase().includes(q) ||
-      api.category.toLowerCase().includes(q) ||
-      api.desc.toLowerCase().includes(q) ||
-      api.tags.some(t => t.toLowerCase().includes(q))
-    )
-  }, [q, catalog])
-
-  // Filter platform docs sections and guides
-  const filteredSections = useMemo(() => {
-    if (!q) return docSections
-    return docSections.filter(d => d.title.toLowerCase().includes(q) || d.desc.toLowerCase().includes(q))
-  }, [q])
-
-  const filteredGuides = useMemo(() => {
-    if (!q) return guides
-    return guides.filter(g => g.title.toLowerCase().includes(q))
-  }, [q])
-
-  const filteredSteps = useMemo(() => {
-    if (!q) return steps
-    return steps.filter(s => s.title.toLowerCase().includes(q) || s.desc.toLowerCase().includes(q))
-  }, [q])
-
-  const searching = q.length > 0
-  const totalResults = apiResults.length + filteredSections.length + filteredGuides.length + filteredSteps.length
-
   return (
-    <div className={styles.page}>
-      {/* Hero */}
-      <section className={styles.hero}>
-        <div className={styles.heroLabel}>Documentation</div>
-        <h1 className={styles.heroHeading}>Everything you need to build</h1>
-        <p className={styles.heroSubtitle}>
-          Search APIs by name, or look up platform guides and references.
-        </p>
-        <div className={styles.searchBar}>
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--text-muted)" strokeWidth="2">
-            <circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/>
-          </svg>
-          <input
-            className={styles.searchInput}
-            placeholder='Search "Stripe", "authentication", "webhooks"…'
-            value={query}
-            onChange={e => setQuery(e.target.value)}
-          />
-          {query && (
-            <button className={styles.searchClear} onClick={() => setQuery('')}>✕</button>
-          )}
-        </div>
-        {searching && (
-          <p className={styles.searchHint}>
-            {totalResults === 0
-              ? `No results for "${query}"`
-              : `${totalResults} result${totalResults !== 1 ? 's' : ''} for "${query}"`}
+    <div className="page container">
+      <div className={styles.layout}>
+        <nav className={styles.toc} aria-label="On this page">
+          <div className={styles.tocTitle}>Guide</div>
+          {TOC.map(([id, label]) => <a key={id} href={`#${id}`}>{label}</a>)}
+          <div className={styles.tocTitle} style={{ marginTop: 16 }}>Reference</div>
+          <Link href="/docs/api">API reference</Link>
+        </nav>
+
+        <article className={styles.prose}>
+          <h1>Documentation</h1>
+          <p className={styles.lead}>How APIverse collects its data and how to use each part of the site. No account is needed to browse; sign in to save APIs, get alerts and use Compose and the Playground.</p>
+
+          <h2 id="discover">Finding APIs</h2>
+          <p>
+            <Link href="/discover">Discover</Link> lists every API in the catalog with its current status, 30-day uptime and average response time.
+            Type what you need in plain words, like “send transactional email” or “cheap LLM”. Results are ranked by meaning with AI, and fall back to keyword matching
+            if no AI provider is available. Press <kbd className="kbd">/</kbd> anywhere to jump to search.
           </p>
-        )}
-      </section>
+          <p>Each API page has five tabs: an overview with pricing, live health, recent releases, documented endpoints and user reviews.</p>
 
-      {/* API search results — shown only when there's a query that matches catalog APIs */}
-      {searching && apiResults.length > 0 && (
-        <section className={styles.apiResultsSection}>
-          <div className={styles.sectionHeader}>
-            <h2>API Documentation</h2>
-            <p>{apiResults.length} API{apiResults.length !== 1 ? 's' : ''} found — click to view endpoints, health, reviews and code examples</p>
+          <h2 id="health">Health data</h2>
+          <p>A monitor service checks every API on a schedule (every 15 minutes in production). Each check combines two signals:</p>
+          <ul>
+            <li><b>A direct request</b> to the API’s endpoint, timing DNS lookup, TCP connect, TLS handshake and time to first byte. Any HTTP response below 500 counts as up, because an API that answers 401 without a key is still working.</li>
+            <li><b>The provider’s status page</b>, where one exists, filtered to the components relevant to that API.</li>
+          </ul>
+          <p>The worse of the two decides the status:</p>
+          <div className="table-wrap">
+            <table className="table">
+              <thead><tr><th>Status</th><th>Meaning</th></tr></thead>
+              <tbody>
+                <tr><td>Operational</td><td>Responding normally and no reported issues.</td></tr>
+                <tr><td>Degraded</td><td>Responding slower than 3 seconds, answering with a server error other than 502–504, or the provider reports a minor incident.</td></tr>
+                <tr><td>Down</td><td>No response or a 502, 503 or 504 even after a retry, or a major outage on the status page.</td></tr>
+                <tr><td>Maintenance</td><td>The provider has scheduled maintenance in progress.</td></tr>
+                <tr><td>Not monitored</td><td>The API has no public endpoint that can be checked.</td></tr>
+              </tbody>
+            </table>
           </div>
-          <div className={styles.apiResultsGrid}>
-            {apiResults.map(api => (
-              <Link key={api.id} href={`/discover/${api.id}`} className={styles.apiResultCard}>
-                <div className={styles.apiResultLeft}>
-                  <span className={styles.apiResultIcon}>{api.icon}</span>
-                  <div>
-                    <div className={styles.apiResultName}>{api.name}</div>
-                    <div className={styles.apiResultDesc}>{api.desc}</div>
-                    <div className={styles.apiResultTags}>
-                      {api.tags.map(t => <span key={t} className={styles.apiResultTag}>{t}</span>)}
-                    </div>
-                  </div>
-                </div>
-                <div className={styles.apiResultMeta}>
-                  <span className={styles.apiResultCategory}>{api.category.charAt(0).toUpperCase() + api.category.slice(1)}</span>
-                  <span className={styles.apiResultArrow}>View docs →</span>
-                </div>
-              </Link>
-            ))}
-          </div>
-        </section>
-      )}
+          <p>
+            <b>Uptime</b> is the share of checks that were not down, over 30 and 90 days. <b>Response time</b> is the average and
+            95th percentile over the last 24 hours. When a status changes, an incident is opened, and it closes automatically on recovery. The full picture for
+            every API is on the <Link href="/observatory">Observatory</Link>.
+          </p>
 
-      {/* Show message if searched but no API results and no doc results */}
-      {searching && totalResults === 0 && (
-        <section className={styles.noResults}>
-          <div className={styles.noResultsIcon}>🔍</div>
-          <h3>No results for &quot;{query}&quot;</h3>
-          <p>Try searching for an API name like &quot;Stripe&quot;, &quot;OpenAI&quot;, or a topic like &quot;webhooks&quot; or &quot;authentication&quot;.</p>
-          <Link href="/discover" className={styles.browseLink}>Browse all APIs →</Link>
-        </section>
-      )}
+          <h2 id="releases">Release radar</h2>
+          <p>
+            Releases are read from the official SDK repositories of each provider every 6 hours. Pre-releases are skipped. Each release is classified:
+          </p>
+          <ul>
+            <li><b>Breaking</b>: the notes explicitly say “breaking change”, or the version is a new major (for example 5.0.0) above every earlier major.</li>
+            <li><b>Deprecation</b>: the notes announce something being deprecated or removed.</li>
+            <li><b>Other release</b>: everything else, such as features and fixes.</li>
+          </ul>
+          <p>Summaries are written by AI where a model is configured, otherwise taken from the release notes. See them all on the <Link href="/radar">Radar</Link>.</p>
 
-      {/* Quick Start — hidden when searching with no step matches */}
-      {(!searching || filteredSteps.length > 0) && (
-        <section className={styles.quickStart}>
-          <div className={styles.sectionHeader}>
-            <h2>Quick start</h2>
-            <p>Go from zero to your first monitored API in under 5 minutes</p>
-          </div>
-          <div className={styles.stepsGrid}>
-            {filteredSteps.map((s) => (
-              <div key={s.num} className={styles.stepCard}>
-                <div className={styles.stepNum}>{s.num}</div>
-                <h3>{s.title}</h3>
-                <p>{s.desc}</p>
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
+          <h2 id="alerts">Alerts</h2>
+          <p>There are two kinds of alert:</p>
+          <ul>
+            <li><b>Per-API alerts</b> (signed in). On any API page choose <b>Get alerts</b>. Then, on your <Link href="/dashboard">Dashboard</Link>, choose what to be told about (downtime, breaking changes) and how (email, webhook).</li>
+            <li><b>Catalog-wide email alerts</b> (no account). On the <Link href="/radar">Radar</Link>, enter an email to hear about breaking changes or deprecations across every API, optionally with a weekly digest.</li>
+          </ul>
+          <p>Each event is delivered once per destination, even if the monitor runs again.</p>
 
-      {/* Docs sections — hidden when searching with no section matches */}
-      {(!searching || filteredSections.length > 0) && (
-        <section className={styles.docsGrid}>
-          <div className={styles.docsGridInner}>
-            <div className={styles.sectionHeader}>
-              <h2>Documentation sections</h2>
-              <p>Dive deeper into specific areas of the platform</p>
-            </div>
-            <div className={styles.grid}>
-              {filteredSections.map((d) => (
-                <a key={d.title} href={d.link} className={styles.docCard}>
-                  <div className={styles.docIcon}>{d.icon}</div>
-                  <h3>{d.title}</h3>
-                  <p>{d.desc}</p>
-                  <span className={styles.readMore}>Read more →</span>
-                </a>
-              ))}
-            </div>
-          </div>
-        </section>
-      )}
+          <h2 id="webhooks">Webhooks</h2>
+          <p>Webhook URLs must be public <code>https://</code> addresses. Slack and Discord incoming-webhook URLs get a formatted message. Any other URL receives a JSON <code>POST</code>:</p>
+          <pre className="code-block">{`{
+  "source": "apiverse",
+  "event": "incident_open",          // or "incident_resolved", "changelog"
+  "title": "Stripe is down",
+  "text": "No response from https://api.stripe.com/v1 …",
+  "link": "https://apiverse…/discover/stripe"
+}`}</pre>
+          <p>Respond with any 2xx status. Requests time out after 10 seconds and failures are recorded but not retried.</p>
 
-      {/* Popular guides — hidden when searching with no guide matches */}
-      {(!searching || filteredGuides.length > 0) && (
-        <section className={styles.guides}>
-          <div className={styles.sectionHeader}>
-            <h2>Popular guides</h2>
-            <p>Step-by-step walkthroughs for common workflows</p>
-          </div>
-          <div className={styles.guideList}>
-            {filteredGuides.map((g) => (
-              <Link key={g.title} href={g.href} className={styles.guideItem}>
-                <span className={styles.guideIcon}>{g.icon}</span>
-                <span className={styles.guideTitle}>{g.title}</span>
-                <span className={styles.guideArrow}>→</span>
-              </Link>
-            ))}
-          </div>
-        </section>
-      )}
+          <h2 id="compose">Compose</h2>
+          <p>
+            <Link href="/compose">Compose</Link> turns a description like “charge a customer, then email a receipt” into a sequence of API calls. The model can
+            only choose APIs that exist in the catalog, and the script is generated from each API’s real base URL. You can reorder or remove steps,
+            copy the Node.js script, and save pipelines to your account. Always check each endpoint against the provider’s docs before running it.
+          </p>
 
-      {/* Coming soon note — hide while searching */}
-      {!searching && (
-        <section className={styles.comingSoon}>
-          <div className={styles.comingSoonInner}>
-            <p>
-              <strong>Full docs coming soon.</strong> The documentation site is actively being built.
-              In the meantime, explore the platform directly — most features are self-explanatory,
-              and the in-app tooltips will guide you through each section.
-            </p>
+          <h2 id="playground">Playground</h2>
+          <p>
+            The <Link href="/playground">Playground</Link> sends HTTP requests through a server-side proxy so you can try APIs that do not allow browser
+            requests. Keys you enter are forwarded for that request only and never stored. Requests to private or internal addresses are blocked,
+            redirects are not followed, responses are capped at 512 KB, and requests time out after 15 seconds.
+          </p>
+
+          <h2 id="limits">Limits</h2>
+          <div className="table-wrap">
+            <table className="table">
+              <thead><tr><th>Feature</th><th>Limit</th></tr></thead>
+              <tbody>
+                <tr><td>Search with AI ranking</td><td>60 per hour per IP (keyword search beyond that)</td></tr>
+                <tr><td>Compose generations</td><td>25 per day per account</td></tr>
+                <tr><td>Playground requests</td><td>200 per day per account</td></tr>
+                <tr><td>Sign-ups</td><td>10 per hour per IP</td></tr>
+              </tbody>
+            </table>
           </div>
-        </section>
-      )}
+
+          <h2 id="api">Public API</h2>
+          <p>The same data the site uses is available as JSON, without a key. See the <Link href="/docs/api">API reference</Link>.</p>
+        </article>
+      </div>
     </div>
   )
 }

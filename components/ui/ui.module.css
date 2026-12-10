@@ -1,0 +1,58 @@
+.logo, .monogram {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: #fff;
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+.logo img { object-fit: contain; }
+.monogram {
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.bars {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  width: 100%;
+}
+.bar {
+  flex: 1;
+  min-width: 2px;
+  border-radius: 2px;
+  background: var(--none);
+  transition: opacity 0.15s, transform 0.15s;
+}
+.bar:hover { opacity: 0.75; }
+.bar_operational { background: var(--ok); }
+.bar_degraded { background: var(--warn); }
+.bar_down { background: var(--bad); }
+.bar_nodata { background: var(--none); }
+
+.stat { min-width: 0; }
+.statLabel { font-size: 12px; color: var(--text-3); margin-bottom: 4px; }
+.statValue { font-size: 22px; font-weight: 600; letter-spacing: -0.02em; color: var(--text); line-height: 1.2; }
+.statHint { font-size: 12px; color: var(--text-3); margin-top: 2px; }
+
+/* Pagination */
+.pager {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 24px;
+}
+.pagerNums { display: flex; align-items: center; gap: 2px; }
+.pagerNum { min-width: 34px; justify-content: center; font-variant-numeric: tabular-nums; }
+.pagerGap { padding: 0 6px; color: var(--text-3, var(--text-2)); }
+.pagerCompact { display: none; font-size: 13px; color: var(--text-2); }
+@media (max-width: 560px) {
+  .pagerNums { display: none; }
+  .pagerCompact { display: inline; padding: 0 8px; }
+  .pagerWord { display: none; }
+}

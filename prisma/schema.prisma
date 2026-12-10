@@ -23,6 +23,7 @@ model User {
   email         String   @unique
   emailVerified DateTime?
   image         String?
+  passwordHash  String?  // scrypt hash for email/password sign-in (null for OAuth-only users)
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 
@@ -36,6 +37,12 @@ model User {
   searchHistory SearchHistory[]
   subscriptions Subscription[]
   compositions  Composition[]
+
+  // Alert delivery preferences
+  timezone       String?  // IANA zone from the browser, e.g. Asia/Kolkata; the morning summary goes out at 9:00 there
+  dailySummary   Boolean  @default(true)  // one morning email about followed APIs, only when something happened
+  instantOutages Boolean  @default(false) // also email right away when a followed API is confirmed down
+  alertToken     String?  @unique         // secret for the one-click unsubscribe link in emails
 
   @@index([email])
 }
@@ -119,6 +126,29 @@ model Api {
   uptime30d       Float?       // percentage, e.g. 99.92
   uptime90d       Float?       // percentage
   lastCheckedAt   DateTime?
+  p95Latency      Int?
+  lastStatusChangeAt DateTime?
+
+  // Monitoring sources (seeded from monitor/sources.js, editable per API)
+  healthCheckUrl  String?      // explicit URL to probe; falls back to baseUrl
+  statusPageUrl   String?      // official status page (Atlassian Statuspage-compatible JSON)
+  changelogFeeds  String[]     @default([]) // RSS / Atom / GitHub releases feeds
+
+  // TLS certificate tracking
+  sslExpiresAt    DateTime?
+  sslIssuer       String?
+
+  // Where the entry came from: 'curated' (hand-picked, seeded) or an imported
+  // directory ('apis.guru', 'public-apis'). Imported entries are listed and
+  // searchable; only monitored ones get health checks.
+  source        String   @default("curated")
+  externalId    String?  @unique
+  monitored     Boolean  @default(true)
+  // Popularity rank (1 = most used), from web traffic rank of the provider's
+  // domain, spread across providers. Drives default ordering.
+  popularity    Int?
+  // Minutes between health checks for monitored APIs (15 = top tier, 60 = second tier)
+  checkEvery    Int      @default(15)
 
   // Meta
   isVerified    Boolean  @default(false)
@@ -137,11 +167,16 @@ model Api {
   changelogs    Changelog[]
   subscriptions Subscription[]
   compositions  CompositionStep[]
+  incidents     Incident[]
+  healthDaily   HealthDaily[]
 
   @@index([category])
   @@index([currentStatus])
   @@index([isFeatured])
   @@index([slug])
+  @@index([monitored])
+  @@index([source])
+  @@index([popularity])
 }
 
 model Endpoint {
@@ -187,6 +222,12 @@ model HealthLog {
   statusCode  Int?
   errorMsg    String?
   region      String?     // 'us-east', 'eu-west', etc.
+  source      String?     // 'probe' | 'statuspage'
+  dnsMs       Int?
+  connectMs   Int?
+  tlsMs       Int?
+  ttfbMs      Int?
+  providerStatus String?  // raw description from the provider's status page
   checkedAt   DateTime    @default(now())
 
   api Api @relation(fields: [apiId], references: [id], onDelete: Cascade)
@@ -270,9 +311,11 @@ model Changelog {
   detectedAt  DateTime @default(now())
 
   sourceUrl   String?
+  externalId  String?  // feed entry id, used to de-duplicate
 
   api Api @relation(fields: [apiId], references: [id], onDelete: Cascade)
 
+  @@unique([apiId, externalId])
   @@index([apiId])
   @@index([publishedAt])
   @@index([isBreaking])
@@ -371,10 +414,80 @@ model AlertSubscription {
   id        String   @id @default(cuid())
   email     String
   alertType String   // 'all' | 'breaking' | 'deprecation'
+  timezone  String?
+  token     String?  @unique // secret for the one-click unsubscribe link
   createdAt DateTime @default(now())
 
   @@unique([email, alertType])
   @@index([email])
+}
+
+model Incident {
+  id         String       @id @default(cuid())
+  apiId      String
+  status     HealthStatus // worst status seen during the incident
+  title      String
+  detail     String?      @db.Text
+  source     String?      // 'probe' | 'statuspage'
+  startedAt  DateTime     @default(now())
+  resolvedAt DateTime?
+
+  api Api @relation(fields: [apiId], references: [id], onDelete: Cascade)
+
+  @@index([apiId, startedAt])
+  @@index([resolvedAt])
+}
+
+// One row per notification sent: makes alert delivery idempotent
+/// One row per API per day: keeps 30/90-day uptime cheap while raw HealthLog
+/// rows are only kept for a week (they are ~500 bytes each).
+model HealthDaily {
+  id        String   @id @default(cuid())
+  apiId     String
+  day       String   // YYYY-MM-DD (UTC)
+  checks    Int
+  down      Int
+  degraded  Int
+  latency   Int?     // average, ms
+  updatedAt DateTime @updatedAt
+
+  api Api @relation(fields: [apiId], references: [id], onDelete: Cascade)
+
+  @@unique([apiId, day])
+  @@index([day])
+}
+
+model AlertDelivery {
+  id        String   @id @default(cuid())
+  kind      String   // 'incident_open' | 'incident_resolved' | 'changelog' | 'digest'
+  refId     String   // incident / changelog id, or digest period key
+  channel   String   // 'email' | 'webhook'
+  target    String   // email address or webhook URL
+  ok        Boolean  @default(true)
+  error     String?
+  // Email tracking (our own open pixel and click redirect)
+  subject   String?
+  link      String?
+  opens     Int       @default(0)
+  openedAt  DateTime?
+  clicks    Int       @default(0)
+  clickedAt DateTime?
+  createdAt DateTime @default(now())
+
+  @@unique([kind, refId, channel, target])
+  @@index([createdAt])
+}
+
+// Audit trail of monitor job runs: powers the platform status page
+model MonitorRun {
+  id         String    @id @default(cuid())
+  job        String    // 'health' | 'changelog' | 'alerts' | 'digest' | 'cleanup'
+  startedAt  DateTime  @default(now())
+  finishedAt DateTime?
+  ok         Boolean   @default(false)
+  summary    Json?
+
+  @@index([job, startedAt])
 }
 
 enum HealthStatus {

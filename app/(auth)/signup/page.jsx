@@ -1,58 +1,53 @@
 'use client'
 
-import { useState } from 'react'
-import { signIn } from 'next-auth/react'
+import { Suspense, useState } from 'react'
 import Link from 'next/link'
-import Image from 'next/image'
-import styles from './signup.module.css'
+import { signIn } from 'next-auth/react'
+import { useRouter, useSearchParams } from 'next/navigation'
+import { Icon } from '@/components/ui'
+import OAuthButtons from '../OAuthButtons'
+import styles from '../auth.module.css'
 
-export default function SignUpPage() {
-  const [form, setForm] = useState({ name: '', email: '', password: '', confirm: '' })
-  const [error, setError] = useState('')
+const RULES = [
+  ['8+ characters', (p) => p.length >= 8],
+  ['a letter', (p) => /[a-z]/i.test(p)],
+  ['a number', (p) => /\d/.test(p)],
+]
+
+function SignUpForm() {
+  const router = useRouter()
+  const params = useSearchParams()
+  const raw = params.get('callbackUrl')
+  const callbackUrl = raw && raw.startsWith('/') && !raw.startsWith('//') ? raw : '/dashboard'
+  const [form, setForm] = useState({ name: '', email: '', password: '' })
+  const [show, setShow] = useState(false)
   const [loading, setLoading] = useState(false)
+  const [error, setError] = useState('')
+  const set = (k) => (e) => setForm({ ...form, [k]: e.target.value })
+  const passwordOk = RULES.every(([, test]) => test(form.password))
 
-  function handleChange(e) {
-    setForm(prev => ({ ...prev, [e.target.name]: e.target.value }))
-    setError('')
-  }
-
-  async function handleSubmit(e) {
+  async function submit(e) {
     e.preventDefault()
     setError('')
-    if (form.password.length < 6) {
-      setError('Password must be at least 6 characters.')
-      return
-    }
-    if (form.password !== form.confirm) {
-      setError('Passwords do not match.')
-      return
-    }
+    if (!passwordOk) return setError('Use at least 8 characters with a letter and a number.')
     setLoading(true)
     try {
       const reg = await fetch('/api/auth/register', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: form.name, email: form.email }),
+        body: JSON.stringify(form),
       })
-      const data = await reg.json()
+      const data = await reg.json().catch(() => ({}))
       if (!reg.ok) {
-        if (reg.status === 409) {
-          setError('An account with this email already exists. Sign in instead.')
-        } else {
-          setError(data.error || 'Could not create account. Please try again.')
-        }
-        setLoading(false)
+        setError(reg.status === 409 ? 'An account with this email already exists. Sign in instead.' : data.error || 'Could not create the account.')
         return
       }
-      const res = await signIn('credentials', {
-        email: form.email,
-        password: form.password,
-        redirect: false,
-      })
-      if (res?.ok) {
-        window.location.href = '/dashboard'
+      const res = await signIn('credentials', { email: form.email, password: form.password, redirect: false })
+      if (res?.error) {
+        router.push('/signin')
       } else {
-        setError('Account created but sign-in failed. Please sign in manually.')
+        router.push(callbackUrl)
+        router.refresh()
       }
     } catch {
       setError('Something went wrong. Please try again.')
@@ -62,107 +57,55 @@ export default function SignUpPage() {
   }
 
   return (
-    <div className={styles.wrapper}>
-      <Link href="/" className={styles.backLink}>
-        ← Back to APIverse
-      </Link>
+    <div className={styles.card}>
+      <h1 className={styles.title}>Create your account</h1>
+      <p className={styles.sub}>Free. Save APIs, get downtime and breaking-change alerts, and keep your pipelines.</p>
 
-      <div className={styles.card}>
-        <div className={styles.logo}>
-          <Image src="/logo.png" alt="APIverse" width={120} height={36} className={styles.logoImg} />
+      <OAuthButtons callbackUrl={callbackUrl} />
+
+      {error && (
+        <div className={`notice notice-bad ${styles.error}`} role="alert">
+          {error} {error.includes('already exists') && <Link href="/signin" className="link">Sign in</Link>}
         </div>
+      )}
 
-        <h1 className={styles.heading}>Create your account</h1>
-        <p className={styles.subtitle}>Start exploring APIs in seconds — it&apos;s free</p>
-
-        {error && (
-          <div className={styles.errorBanner}>
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/>
-            </svg>
-            <span>
-              {error.replace('Sign in instead.', '')}
-              {error.includes('Sign in instead') && (
-                <Link href="/signin" style={{ color: 'var(--accent-primary)', fontWeight: 600 }}>Sign in instead →</Link>
-              )}
-            </span>
+      <form className={styles.form} onSubmit={submit}>
+        <div className="field">
+          <label className="label" htmlFor="name">Name</label>
+          <input id="name" className="input" autoComplete="name" required maxLength={80} value={form.name} onChange={set('name')} />
+        </div>
+        <div className="field">
+          <label className="label" htmlFor="email">Email</label>
+          <input id="email" type="email" className="input" autoComplete="email" required value={form.email} onChange={set('email')} />
+        </div>
+        <div className="field">
+          <label className="label" htmlFor="password">Password</label>
+          <div className={styles.pwWrap}>
+            <input id="password" type={show ? 'text' : 'password'} className="input" autoComplete="new-password" required value={form.password} onChange={set('password')} aria-describedby="pw-rules" />
+            <button type="button" className={styles.reveal} onClick={() => setShow(!show)} aria-pressed={show}>{show ? 'Hide' : 'Show'}</button>
           </div>
-        )}
-
-        <form className={styles.form} onSubmit={handleSubmit}>
-          <div className={styles.field}>
-            <label className={styles.label}>Full name</label>
-            <input
-              type="text"
-              name="name"
-              className={styles.input}
-              placeholder="APIverse User"
-              value={form.name}
-              onChange={handleChange}
-              required
-            />
+          <div className={styles.rules} id="pw-rules">
+            {RULES.map(([label, test]) => {
+              const met = test(form.password)
+              return (
+                <span key={label} className={met ? styles.met : ''}>
+                  <Icon name={met ? 'check' : 'x'} size={12} /> {label}
+                </span>
+              )
+            })}
           </div>
+        </div>
+        <button className="btn btn-primary" disabled={loading}>{loading ? 'Creating account…' : 'Create account'}</button>
+      </form>
 
-          <div className={styles.field}>
-            <label className={styles.label}>Email address</label>
-            <input
-              type="email"
-              name="email"
-              className={styles.input}
-              placeholder="api@verse.com"
-              value={form.email}
-              onChange={handleChange}
-              required
-            />
-          </div>
-
-          <div className={styles.field}>
-            <label className={styles.label}>Password</label>
-            <input
-              type="password"
-              name="password"
-              className={styles.input}
-              placeholder="At least 8 characters"
-              value={form.password}
-              onChange={handleChange}
-              required
-              minLength={8}
-            />
-            <span className={styles.passwordHint}>Use 8+ characters with a mix of letters and numbers</span>
-          </div>
-
-          <div className={styles.field}>
-            <label className={styles.label}>Confirm password</label>
-            <input
-              type="password"
-              name="confirm"
-              className={styles.input}
-              placeholder="Repeat your password"
-              value={form.confirm}
-              onChange={handleChange}
-              required
-            />
-          </div>
-
-          <button type="submit" className={styles.submitBtn} disabled={loading}>
-            {loading ? <span className={styles.spinner} /> : null}
-            {loading ? 'Creating account...' : 'Create Account'}
-          </button>
-
-          <p className={styles.terms}>
-            By creating an account you agree to our{' '}
-            <Link href="/terms">Terms of Service</Link>
-            {' '}and{' '}
-            <Link href="/privacy">Privacy Policy</Link>
-          </p>
-        </form>
-
-        <p className={styles.signinNote}>
-          Already have an account?{' '}
-          <Link href="/signin">Sign in</Link>
-        </p>
-      </div>
-
+      <p className={styles.legal}>
+        By creating an account you agree to the <Link href="/terms">Terms</Link> and <Link href="/privacy">Privacy Policy</Link>.
+      </p>
+      <p className={styles.alt}>Already have an account? <Link href="/signin">Sign in</Link></p>
     </div>
   )
+}
+
+export default function SignUpPage() {
+  return <Suspense><SignUpForm /></Suspense>
 }

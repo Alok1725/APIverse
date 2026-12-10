@@ -2,906 +2,501 @@
 
 import { useState, use, useEffect, useCallback } from 'react'
 import Link from 'next/link'
-import { motion } from 'framer-motion'
+import { useRouter } from 'next/navigation'
+import { ApiLogo, StatusBadge, StatusDot, UptimeBars, Stat, Icon, Skeleton, EmptyState, PricingTag } from '@/components/ui'
+import { timeAgo, formatDate, formatDuration, pct, ms, STATUS_LABEL } from '@/lib/format'
+import { joinUrl } from '@/lib/composeCode'
 import styles from './detail.module.css'
 
-// Local catalog — icons + names for instant render before DB loads
-const LOCAL_CATALOG = [
-  { id:'stripe', name:'Stripe', category:'Payments', icon:'💳' },
-  { id:'razorpay', name:'Razorpay', category:'Payments', icon:'💰' },
-  { id:'paypal', name:'PayPal', category:'Payments', icon:'🅿️' },
-  { id:'auth0', name:'Auth0', category:'Auth', icon:'🔐' },
-  { id:'clerk', name:'Clerk', category:'Auth', icon:'🔑' },
-  { id:'sendgrid', name:'SendGrid', category:'Email', icon:'📧' },
-  { id:'resend', name:'Resend', category:'Email', icon:'✉️' },
-  { id:'twilio', name:'Twilio', category:'SMS', icon:'📱' },
-  { id:'openai', name:'OpenAI', category:'AI/ML', icon:'🤖' },
-  { id:'anthropic', name:'Anthropic', category:'AI/ML', icon:'🧠' },
-  { id:'gemini', name:'Google Gemini', category:'AI/ML', icon:'✨' },
-  { id:'groq', name:'Groq', category:'AI/ML', icon:'⚡' },
-  { id:'huggingface', name:'Hugging Face', category:'AI/ML', icon:'🤗' },
-  { id:'googlemaps', name:'Google Maps', category:'Maps', icon:'🗺️' },
-  { id:'mapbox', name:'Mapbox', category:'Maps', icon:'📍' },
-  { id:'cloudinary', name:'Cloudinary', category:'Storage', icon:'☁️' },
-  { id:'supabase', name:'Supabase', category:'Database', icon:'🗄️' },
-  { id:'algolia', name:'Algolia', category:'Search', icon:'🔍' },
-  { id:'mixpanel', name:'Mixpanel', category:'Analytics', icon:'📊' },
-  { id:'github', name:'GitHub API', category:'DevTools', icon:'🐙' },
-  { id:'vercel', name:'Vercel API', category:'DevTools', icon:'▲' },
-  { id:'firebase', name:'Firebase', category:'Database', icon:'🔥' },
-  { id:'neon', name:'Neon', category:'Database', icon:'💚' },
-  { id:'posthog', name:'PostHog', category:'Analytics', icon:'🦔' },
-  { id:'replicate', name:'Replicate', category:'AI/ML', icon:'🎨' },
-  { id:'uploadthing', name:'Uploadthing', category:'Storage', icon:'📤' },
-  { id:'netlify', name:'Netlify API', category:'DevTools', icon:'🌐' },
-  { id:'amplitude', name:'Amplitude', category:'Analytics', icon:'📈' },
-  { id:'cashfree', name:'Cashfree', category:'Payments', icon:'💵' },
-  { id:'meilisearch', name:'Meilisearch', category:'Search', icon:'🔎' },
-]
+const TABS = ['Overview', 'Health', 'Releases', 'Endpoints', 'Reviews']
+const LANGS = [['javascript', 'JavaScript'], ['python', 'Python'], ['curl', 'cURL'], ['go', 'Go']]
 
-const TABS = ['Overview', 'Endpoints', 'Health', 'Reviews', 'Code Examples']
-const METHOD_COLORS = { GET: '#10b981', POST: '#6366f1', PUT: '#f59e0b', DELETE: '#ef4444', PATCH: '#8b5cf6' }
-const STATUS_COLORS = { operational: '#10b981', degraded: '#f59e0b', down: '#ef4444', OPERATIONAL: '#10b981', DEGRADED: '#f59e0b', DOWN: '#ef4444', MAINTENANCE: '#6366f1', UNKNOWN: '#64748b' }
-const CODE_LANGS = ['JavaScript', 'Python', 'cURL', 'Go']
+/** Whole days from now until a date (negative if past). */
+function daysUntil(date) {
+  return Math.round((new Date(date).getTime() - Date.now()) / 86400000)
+}
 
-function StarRating({ rating, size = 16 }) {
+function useJson(url) {
+  const [state, setState] = useState({ data: null, loading: !!url, error: null })
+  const fetchData = useCallback(() => {
+    if (!url) return
+    fetch(url)
+      .then(async (r) => ({ ok: r.ok, body: await r.json() }))
+      .then(({ ok, body }) => setState({ data: body, loading: false, error: ok ? null : body.error || 'Request failed' }))
+      .catch(() => setState({ data: null, loading: false, error: 'Network error' }))
+  }, [url])
+  useEffect(() => { fetchData() }, [fetchData])
+  const reload = useCallback(() => {
+    setState((s) => ({ ...s, loading: true }))
+    fetchData()
+  }, [fetchData])
+  return { ...state, reload }
+}
+
+function CopyButton({ text, label = 'Copy' }) {
+  const [done, setDone] = useState(false)
   return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
-      {[1,2,3,4,5].map(i => (
-        <span key={i} style={{ fontSize: size, color: i <= Math.round(rating) ? '#f59e0b' : '#334155' }}>★</span>
-      ))}
-      <span style={{ fontSize: 13, color: 'var(--text-secondary)', marginLeft: 4 }}>{rating}</span>
+    <button className="btn btn-ghost btn-sm" onClick={() => { navigator.clipboard.writeText(text); setDone(true); setTimeout(() => setDone(false), 1500) }}>
+      <Icon name={done ? 'check' : 'copy'} size={14} /> {done ? 'Copied' : label}
+    </button>
+  )
+}
+
+/* ------------------------------------------------------------------ Overview */
+
+function Overview({ api }) {
+  const pricing = api.pricing || {}
+  return (
+    <div className={styles.overview}>
+      <section>
+        <h2 className={styles.h2}>About</h2>
+        <p className={styles.prose}>{api.longDescription || api.description}</p>
+      </section>
+
+      {api.features?.length > 0 && (
+        <section>
+          <h2 className={styles.h2}>Capabilities</h2>
+          <ul className={styles.features}>
+            {api.features.map((f) => <li key={f}><Icon name="check" size={14} />{f}</li>)}
+          </ul>
+        </section>
+      )}
+
+      <section>
+        <h2 className={styles.h2}>Pricing</h2>
+        <div className={styles.pricing}>
+          <PricingTag model={pricing.model} />
+          <span className="muted small">{pricing.description || 'See the provider’s pricing page.'}</span>
+        </div>
+        {pricing.tiers?.length > 0 && (
+          <div className={styles.tiers}>
+            {pricing.tiers.map((t) => (
+              <div key={t.name} className={`card ${styles.tier}`}>
+                <div className={styles.tierName}>{t.name}</div>
+                <div className={styles.tierPrice}>{t.price === 0 ? 'Free' : typeof t.price === 'number' ? `$${t.price}/mo` : t.price}</div>
+                {t.features?.length > 0 && <ul>{t.features.map((f) => <li key={f}>{f}</li>)}</ul>}
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {api.baseUrl && (
+        <section>
+          <h2 className={styles.h2}>Base URL</h2>
+          <div className={styles.baseUrl}>
+            <code>{api.baseUrl}</code>
+            <CopyButton text={api.baseUrl} />
+          </div>
+        </section>
+      )}
+
+      {api.tags?.length > 0 && (
+        <section>
+          <h2 className={styles.h2}>Tags</h2>
+          <div className="row gap-2" style={{ flexWrap: 'wrap' }}>
+            {api.tags.map((t) => <Link key={t} href={`/discover?q=${encodeURIComponent(t)}`} className="badge">{t}</Link>)}
+          </div>
+        </section>
+      )}
     </div>
   )
 }
 
-function Skeleton({ width = '100%', height = 16, style = {} }) {
+/* ------------------------------------------------------------------ Health */
+
+function TimingBar({ log }) {
+  const parts = [
+    ['DNS', log.dnsMs, 'var(--text-3)'],
+    ['Connect', log.connectMs, 'var(--info)'],
+    ['TLS', log.tlsMs, 'var(--warn)'],
+    ['First byte', log.ttfbMs, 'var(--ok)'],
+  ].filter(([, v]) => v != null)
+  const total = parts.reduce((s, [, v]) => s + v, 0) || 1
   return (
-    <div style={{
-      width, height, borderRadius: 6,
-      background: 'linear-gradient(90deg, rgba(255,255,255,0.04) 25%, rgba(255,255,255,0.08) 50%, rgba(255,255,255,0.04) 75%)',
-      backgroundSize: '200% 100%',
-      animation: 'shimmer 1.4s infinite',
-      ...style
-    }} />
+    <div>
+      <div className={styles.timing}>
+        {parts.map(([k, v, c]) => <span key={k} style={{ width: `${(v / total) * 100}%`, background: c }} title={`${k}: ${v} ms`} />)}
+      </div>
+      <div className={styles.timingLegend}>
+        {parts.map(([k, v, c]) => (
+          <span key={k}><i style={{ background: c }} />{k} <b className="tabular">{v} ms</b></span>
+        ))}
+      </div>
+    </div>
   )
 }
 
-export default function ApiDetailPage({ params }) {
-  const { apiId } = use(params)
-
-  const local = LOCAL_CATALOG.find(a => a.id === apiId) || {
-    id: apiId, name: apiId, category: 'API', icon: '🔌'
+function Health({ slug, monitored }) {
+  const { data, loading, error } = useJson(`/api/health?apiId=${slug}`)
+  if (loading) return <div className="stack gap-4"><Skeleton h={28} /><Skeleton h={120} /></div>
+  if (error || !data) return <div className="notice notice-warn">Health data is unavailable right now.</div>
+  if (!data.lastCheckedAt) {
+    return (
+      monitored ? (
+        <EmptyState title="Not monitored yet">
+          This API is waiting for its first check. It has no public endpoint or status page the monitor can read yet.
+        </EmptyState>
+      ) : (
+        <EmptyState title="Not monitored">
+          This API is not health-checked yet. Save it or turn on alerts and the monitor starts checking it every 15 minutes.
+        </EmptyState>
+      )
+    )
   }
-
-  // DB / AI data state
-  const [dbData, setDbData]       = useState(null)
-  const [reviews, setReviews]     = useState([])
-  const [endpoints, setEndpoints] = useState([])
-  const [codeSnippets, setCodeSnippets] = useState(null)
-  const [healthData, setHealthData] = useState(null)
-  const [endpointsProvider, setEndpointsProvider] = useState(null)
-
-  // Loading flags
-  const [loadingApi, setLoadingApi]           = useState(true)
-  const [loadingReviews, setLoadingReviews]   = useState(true)
-  const [loadingEndpoints, setLoadingEndpoints] = useState(true)
-  const [loadingHealth, setLoadingHealth]     = useState(true)
-
-  // UI state
-  const [activeTab, setActiveTab]       = useState('Overview')
-  const [expandedEndpoint, setExpandedEndpoint] = useState(null)
-  const [codeLang, setCodeLang]         = useState('JavaScript')
-  const [copied, setCopied]             = useState(false)
-  const [saved, setSaved]               = useState(false)
-  const [saveToast, setSaveToast]       = useState('')
-
-  // Review form
-  const [reviewRating, setReviewRating] = useState(0)
-  const [reviewTitle, setReviewTitle]   = useState('')
-  const [reviewBody, setReviewBody]     = useState('')
-  const [submittingReview, setSubmittingReview] = useState(false)
-  const [reviewError, setReviewError]   = useState('')
-
-  // Load saved state from localStorage
-  useEffect(() => {
-    try {
-      const stored = JSON.parse(localStorage.getItem('apiverse_saved_apis') || '[]')
-      setSaved(stored.includes(apiId))
-    } catch {}
-  }, [apiId])
-
-  // Fetch all data in parallel on mount
-  useEffect(() => {
-    fetch(`/api/apis/${apiId}`)
-      .then(r => r.json())
-      .then(d => { if (d.api) setDbData(d.api) })
-      .catch(() => {})
-      .finally(() => setLoadingApi(false))
-
-    fetch(`/api/reviews?apiId=${apiId}`)
-      .then(r => r.json())
-      .then(d => { if (d.reviews) setReviews(d.reviews) })
-      .catch(() => {})
-      .finally(() => setLoadingReviews(false))
-
-    fetch(`/api/endpoints?apiId=${apiId}`)
-      .then(r => r.json())
-      .then(d => {
-        if (d.endpoints) setEndpoints(d.endpoints)
-        if (d.codeSnippets) setCodeSnippets(d.codeSnippets)
-        if (d.provider) setEndpointsProvider(d.provider)
-      })
-      .catch(() => {})
-      .finally(() => setLoadingEndpoints(false))
-
-    fetch(`/api/health?apiId=${apiId}`)
-      .then(r => r.json())
-      .then(d => setHealthData(d))
-      .catch(() => {})
-      .finally(() => setLoadingHealth(false))
-  }, [apiId])
-
-  function toggleSave() {
-    try {
-      const stored = JSON.parse(localStorage.getItem('apiverse_saved_apis') || '[]')
-      let updated
-      if (stored.includes(apiId)) {
-        updated = stored.filter(id => id !== apiId)
-        setSaved(false)
-        setSaveToast('Removed from saved APIs')
-      } else {
-        updated = [...stored, apiId]
-        setSaved(true)
-        setSaveToast('Saved! View in Dashboard → Saved APIs')
-      }
-      localStorage.setItem('apiverse_saved_apis', JSON.stringify(updated))
-      setTimeout(() => setSaveToast(''), 3000)
-    } catch {}
-  }
-
-  async function submitReview(e) {
-    e.preventDefault()
-    if (!reviewRating || !reviewBody.trim()) return
-    setSubmittingReview(true)
-    setReviewError('')
-    try {
-      const res = await fetch('/api/reviews', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ apiId, rating: reviewRating, title: reviewTitle, body: reviewBody }),
-      })
-      const data = await res.json()
-      if (!res.ok) {
-        setReviewError(data.error || 'Failed to submit review')
-        return
-      }
-      // Refresh reviews
-      const fresh = await fetch(`/api/reviews?apiId=${apiId}`).then(r => r.json())
-      if (fresh.reviews) setReviews(fresh.reviews)
-      setReviewRating(0)
-      setReviewTitle('')
-      setReviewBody('')
-    } catch {
-      setReviewError('Could not submit review. Please try again.')
-    } finally {
-      setSubmittingReview(false)
-    }
-  }
-
-  // Derived display values (DB overrides local catalog)
-  const displayName   = dbData?.name || local.name
-  const displayDesc   = dbData?.description || 'API details not available.'
-  const displayTags   = dbData?.tags || []
-  const displayStatus = dbData?.currentStatus || 'OPERATIONAL'
-  const displayUptime = dbData?.uptime30d ?? 99.9
-  const displayLatency = dbData?.avgLatency ?? healthData?.avgLatency
-  const displayCategory = dbData?.category || local.category
-  const displayFeatures = dbData?.features || []
-  const displayPricing  = dbData?.pricing || null
-  const displayBaseUrl  = dbData?.baseUrl || null
-  const displayDocsUrl  = dbData?.docsUrl || null
-
-  const avgRating = reviews.length
-    ? Math.round((reviews.reduce((s, r) => s + r.rating, 0) / reviews.length) * 10) / 10
-    : 0
-
-  const statusColor = STATUS_COLORS[displayStatus] || '#64748b'
-  const statusLabel = displayStatus.charAt(0) + displayStatus.slice(1).toLowerCase()
-
-  // Code examples from AI-generated snippets
-  const langKey = { JavaScript: 'javascript', Python: 'python', cURL: 'curl', Go: 'go' }
-  const currentCode = codeSnippets
-    ? (codeSnippets[langKey[codeLang]] || codeSnippets[Object.keys(codeSnippets)[0]] || '')
-    : null
-
-  function copyCode() {
-    if (!currentCode) return
-    navigator.clipboard.writeText(currentCode)
-    setCopied(true)
-    setTimeout(() => setCopied(false), 2000)
-  }
+  const latest = data.recent.find((r) => r.ttfbMs != null)
+  const covered = data.days.filter((d) => d.status !== 'nodata').length
 
   return (
-    <div className={styles.page}>
-      {/* Breadcrumb */}
-      <div className={styles.breadcrumb}>
-        <div className={styles.container}>
-          <Link href="/discover" className={styles.breadLink}>Discover</Link>
-          <span className={styles.breadSep}>›</span>
-          <span className={styles.breadCurrent}>{displayName}</span>
+    <div className="stack gap-6">
+      <div className={`card card-pad`}>
+        <div className={styles.healthHead}>
+          <div>
+            <div className="row gap-2"><StatusDot status={data.status} pulse /><strong>{STATUS_LABEL[data.status]}</strong></div>
+            <div className="tiny subtle" style={{ marginTop: 4 }}>
+              Checked {timeAgo(data.lastCheckedAt)}
+              {data.lastStatusChangeAt && ` · in this state since ${timeAgo(data.lastStatusChangeAt)}`}
+            </div>
+          </div>
+          {data.providerStatus && <div className={`tiny muted ${styles.providerStatus}`}>Provider: {data.providerStatus}</div>}
+        </div>
+        <UptimeBars days={data.days} height={34} />
+        <div className={styles.barsLegend}>
+          <span>30 days ago</span>
+          <span>{covered < 30 ? `Monitoring started ${covered} day${covered === 1 ? '' : 's'} ago` : `${pct(data.uptime30d)} uptime`}</span>
+          <span>Today</span>
         </div>
       </div>
 
-      {/* Hero Header */}
-      <motion.section
-        className={styles.hero}
-        initial={{ opacity: 0, y: 20 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.5 }}
-      >
-        <div className={styles.container}>
-          <div className={styles.heroContent}>
-            <div className={styles.heroLeft}>
-              <div className={styles.apiIcon}>{local.icon}</div>
-              <div className={styles.apiInfo}>
-                <div className={styles.apiTopRow}>
-                  <h1 className={styles.apiName}>{displayName}</h1>
-                  <span className={styles.catBadge}>{displayCategory}</span>
-                  <span className={styles.statusBadge} style={{ borderColor: statusColor, color: statusColor }}>
-                    <span className={styles.statusDotSmall} style={{ background: statusColor }} />
-                    {statusLabel}
-                  </span>
-                </div>
-                <div className={styles.apiMeta}>
-                  {avgRating > 0 ? (
-                    <StarRating rating={avgRating} />
-                  ) : (
-                    <span style={{ color: 'var(--text-muted)', fontSize: 13 }}>No reviews yet</span>
-                  )}
-                  <span className={styles.metaSep}>·</span>
-                  <span className={styles.metaItem}>{displayUptime}% uptime</span>
-                  {displayLatency && (
-                    <>
-                      <span className={styles.metaSep}>·</span>
-                      <span className={styles.metaItem}>{displayLatency}ms avg latency</span>
-                    </>
-                  )}
-                </div>
-                <p className={styles.apiDesc}>{displayDesc}</p>
-                <div className={styles.tagRow}>
-                  {displayTags.map(t => <span key={t} className={styles.tag}>{t}</span>)}
-                </div>
-              </div>
-            </div>
-            <div className={styles.heroActions}>
-              <Link href="/playground" className={styles.playgroundBtn}>
-                ▶ Test in Playground
-              </Link>
-              <button
-                className={styles.saveBtn}
-                onClick={toggleSave}
-                style={saved ? { background: 'rgba(99,102,241,0.15)', borderColor: 'rgba(99,102,241,0.4)', color: 'var(--accent-primary)' } : {}}
-              >
-                <svg width="16" height="16" viewBox="0 0 24 24" fill={saved ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="2">
-                  <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/>
-                </svg>
-                {saved ? 'Saved' : 'Save'}
-              </button>
-            </div>
+      <div className={styles.statGrid}>
+        <div className="card card-pad"><Stat label="Uptime, 30 days" value={pct(data.uptime30d)} /></div>
+        <div className="card card-pad"><Stat label="Uptime, 90 days" value={pct(data.uptime90d)} /></div>
+        <div className="card card-pad"><Stat label="Avg response, 24 h" value={ms(data.avgLatency)} /></div>
+        <div className="card card-pad"><Stat label="p95 response, 24 h" value={ms(data.p95Latency)} /></div>
+      </div>
 
-            {saveToast && (
-              <motion.div
-                className={styles.saveToast}
-                initial={{ opacity: 0, y: 8 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0 }}
-              >
-                ✓ {saveToast}
-              </motion.div>
-            )}
-          </div>
+      {latest && (
+        <div className="card card-pad">
+          <div className={styles.sectionTitle}>Latest request timing</div>
+          <TimingBar log={latest} />
         </div>
-      </motion.section>
+      )}
 
-      {/* Tab Bar */}
-      <div className={styles.tabBar}>
-        <div className={styles.container}>
-          <div className={styles.tabs}>
-            {TABS.map(tab => (
-              <button
-                key={tab}
-                className={`${styles.tab} ${activeTab === tab ? styles.tabActive : ''}`}
-                onClick={() => setActiveTab(tab)}
-              >
-                {tab}
-              </button>
+      <div className="card">
+        <div className="card-header"><span className="card-title">Incidents</span><span className="tiny subtle">Opened and closed automatically</span></div>
+        {data.incidents.length === 0 ? (
+          <div className="empty" style={{ padding: 28 }}><p style={{ margin: 0 }}>No incidents recorded.</p></div>
+        ) : (
+          <ul className={styles.incidents}>
+            {data.incidents.map((i) => (
+              <li key={i.id}>
+                <StatusDot status={i.resolvedAt ? 'operational' : i.status.toLowerCase()} />
+                <div className={styles.incidentBody}>
+                  <div className="small">{i.title}</div>
+                  <div className="tiny subtle">
+                    {formatDate(i.startedAt, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                    {' · '}{i.resolvedAt ? `resolved after ${formatDuration(i.startedAt, i.resolvedAt)}` : `ongoing for ${formatDuration(i.startedAt)}`}
+                  </div>
+                </div>
+              </li>
             ))}
+          </ul>
+        )}
+      </div>
+
+      <div className="card">
+        <div className="card-header"><span className="card-title">Recent checks</span></div>
+        <div className="table-wrap">
+          <table className="table">
+            <thead><tr><th>Time</th><th>Status</th><th>HTTP</th><th>Response</th><th>Source</th></tr></thead>
+            <tbody>
+              {data.recent.slice(0, 12).map((r) => (
+                <tr key={r.checkedAt}>
+                  <td className="tabular small">{new Date(r.checkedAt).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</td>
+                  <td><span className="row gap-2 small"><StatusDot status={r.status.toLowerCase()} />{STATUS_LABEL[r.status.toLowerCase()]}</span></td>
+                  <td className="tabular small">{r.statusCode ?? (r.errorMsg ? <span className="error-text">{r.errorMsg}</span> : '—')}</td>
+                  <td className="tabular small">{ms(r.latency)}</td>
+                  <td className="small subtle">{r.source === 'combined' ? 'Probe + status page' : r.source === 'statuspage' ? 'Status page' : 'Probe'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div className={styles.sources}>
+        {data.sources.probe && <div><span className="subtle">Probed URL</span><code>{data.sources.probe}</code></div>}
+        {data.sources.statusPage && <div><span className="subtle">Status page</span><a className="link" href={data.sources.statusPage} target="_blank" rel="noreferrer">{data.sources.statusPage.replace(/^https?:\/\//, '')}</a></div>}
+        {data.ssl && (
+          <div>
+            <span className="subtle">TLS certificate</span>
+            <span>Expires {formatDate(data.ssl.expiresAt)} ({daysUntil(data.ssl.expiresAt)} days){data.ssl.issuer ? ` · ${data.ssl.issuer}` : ''}</span>
           </div>
-        </div>
+        )}
       </div>
+    </div>
+  )
+}
 
-      {/* Tab Content */}
-      <div className={styles.tabContent}>
-        <div className={styles.container}>
-          <motion.div
-            key={activeTab}
-            initial={{ opacity: 0, y: 12 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.3 }}
-          >
+/* ------------------------------------------------------------------ Releases */
 
-            {/* ── OVERVIEW TAB ── */}
-            {activeTab === 'Overview' && (
-              <div className={styles.overviewGrid}>
-                <div className={styles.overviewMain}>
-                  <div className={styles.section}>
-                    <h2 className={styles.sectionTitle}>About {displayName}</h2>
-                    {loadingApi ? (
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                        <Skeleton height={14} />
-                        <Skeleton height={14} width="85%" />
-                        <Skeleton height={14} width="70%" />
-                      </div>
-                    ) : (
-                      <p className={styles.bodyText}>{displayDesc}</p>
-                    )}
-                  </div>
+const TYPE_BADGE = { breaking: ['badge-bad', 'Breaking'], deprecation: ['badge-warn', 'Deprecation'], additive: ['', 'Release'] }
 
-                  {(loadingApi || displayFeatures.length > 0) && (
-                    <div className={styles.section}>
-                      <h2 className={styles.sectionTitle}>Key Features</h2>
-                      {loadingApi ? (
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                          {[...Array(5)].map((_, i) => <Skeleton key={i} height={14} width={`${70 + i * 5}%`} />)}
-                        </div>
-                      ) : (
-                        <ul className={styles.featureList}>
-                          {displayFeatures.map(f => (
-                            <li key={f} className={styles.featureItem}>
-                              <span className={styles.featureCheck}>✓</span>
-                              {f}
-                            </li>
-                          ))}
-                        </ul>
-                      )}
-                    </div>
-                  )}
+function Releases({ slug }) {
+  const { data, loading } = useJson(`/api/changelog?api=${slug}&limit=25`)
+  if (loading) return <div className="stack gap-3"><Skeleton h={60} /><Skeleton h={60} /></div>
+  const entries = data?.entries || []
+  if (!entries.length) return <EmptyState title="No releases tracked">This API has no public release feed the monitor follows yet.</EmptyState>
+  return (
+    <ol className={styles.releases}>
+      {entries.map((e) => (
+        <li key={e.id}>
+          <div className={styles.releaseHead}>
+            <code className={styles.version}>{e.version}</code>
+            {e.type !== 'additive' && <span className={`badge ${TYPE_BADGE[e.type][0]}`}>{TYPE_BADGE[e.type][1]}</span>}
+            <span className="tiny subtle">{formatDate(e.date)}</span>
+            {e.url && <a href={e.url} target="_blank" rel="noreferrer" className="tiny link" style={{ marginLeft: 'auto' }}>Release notes</a>}
+          </div>
+          <p className="small">{e.summary}</p>
+          {e.aiSummary && <span className="tiny subtle">AI summary of the release notes</span>}
+        </li>
+      ))}
+    </ol>
+  )
+}
 
-                  <div className={styles.section}>
-                    <h2 className={styles.sectionTitle}>Pricing</h2>
-                    {loadingApi ? (
-                      <div style={{ display: 'flex', gap: 16 }}>
-                        {[...Array(3)].map((_, i) => <Skeleton key={i} height={120} width="30%" />)}
-                      </div>
-                    ) : displayPricing ? (
-                      <div>
-                        <p className={styles.bodyText} style={{ marginBottom: 16 }}>
-                          <strong>Model:</strong> {displayPricing.model?.charAt(0).toUpperCase() + displayPricing.model?.slice(1)} &nbsp;·&nbsp;
-                          {displayPricing.description}
-                        </p>
-                        {displayPricing.tiers?.length > 0 && (
-                          <div className={styles.pricingGrid}>
-                            {displayPricing.tiers.map((tier, i) => (
-                              <div key={tier.name || i} className={`${styles.pricingCard} ${i === 1 ? styles.pricingPro : ''}`}>
-                                {i === 1 && <div className={styles.popularBadge}>Highlighted</div>}
-                                <div className={styles.tierName}>{tier.name}</div>
-                                <div className={styles.tierPrice}>
-                                  {tier.price != null ? (tier.price === 0 ? 'Free' : `$${tier.price}/mo`) : 'Custom'}
-                                </div>
-                                {tier.mau && <div className={styles.tierRequests}>{tier.mau.toLocaleString()} MAU</div>}
-                                {tier.emails && <div className={styles.tierRequests}>{tier.emails}</div>}
-                                {tier.features?.length > 0 && (
-                                  <ul className={styles.tierFeatures}>
-                                    {tier.features.map(f => <li key={f}>{f}</li>)}
-                                  </ul>
-                                )}
-                                {displayDocsUrl && (
-                                  <a
-                                    href={displayDocsUrl}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className={`${styles.tierBtn} ${i === 1 ? styles.tierBtnPro : ''}`}
-                                  >
-                                    View Docs ↗
-                                  </a>
-                                )}
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                        {displayDocsUrl && (
-                          <a
-                            href={displayDocsUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className={styles.quickLink}
-                            style={{ display: 'inline-flex', marginTop: 12 }}
-                          >
-                            View full pricing on official docs ↗
-                          </a>
-                        )}
-                      </div>
-                    ) : (
-                      <p className={styles.bodyText} style={{ color: 'var(--text-muted)' }}>
-                        Pricing information not available. Visit the official documentation for details.
-                      </p>
-                    )}
-                  </div>
-                </div>
+/* ------------------------------------------------------------------ Endpoints */
 
-                <div className={styles.overviewSide}>
-                  <div className={styles.infoCard}>
-                    <h3 className={styles.infoTitle}>API Details</h3>
-                    {loadingApi ? (
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                        {[...Array(5)].map((_, i) => <Skeleton key={i} height={14} />)}
-                      </div>
-                    ) : (
-                      <dl className={styles.infoList}>
-                        {displayBaseUrl && (
-                          <div className={styles.infoRow}>
-                            <dt>Base URL</dt>
-                            <dd><code>{displayBaseUrl}</code></dd>
-                          </div>
-                        )}
-                        <div className={styles.infoRow}>
-                          <dt>Uptime (30d)</dt>
-                          <dd style={{ color: statusColor }}>{displayUptime}%</dd>
-                        </div>
-                        {displayLatency && (
-                          <div className={styles.infoRow}>
-                            <dt>Avg Latency</dt>
-                            <dd>{displayLatency}ms</dd>
-                          </div>
-                        )}
-                        <div className={styles.infoRow}>
-                          <dt>Category</dt>
-                          <dd>{displayCategory}</dd>
-                        </div>
-                        <div className={styles.infoRow}>
-                          <dt>Status</dt>
-                          <dd style={{ color: statusColor }}>{statusLabel}</dd>
-                        </div>
-                        {dbData?.isVerified && (
-                          <div className={styles.infoRow}>
-                            <dt>Verified</dt>
-                            <dd>✓ Verified API</dd>
-                          </div>
-                        )}
-                      </dl>
-                    )}
-                  </div>
-
-                  <div className={styles.infoCard}>
-                    <h3 className={styles.infoTitle}>Quick Links</h3>
-                    <div className={styles.quickLinks}>
-                      {displayDocsUrl && (
-                        <a href={displayDocsUrl} target="_blank" rel="noopener noreferrer" className={styles.quickLink}>
-                          Official Docs <span>↗</span>
-                        </a>
-                      )}
-                      {dbData?.websiteUrl && (
-                        <a href={dbData.websiteUrl} target="_blank" rel="noopener noreferrer" className={styles.quickLink}>
-                          Website <span>↗</span>
-                        </a>
-                      )}
-                      <Link href="/playground" className={styles.quickLink}>
-                        API Playground <span>→</span>
-                      </Link>
-                      <Link href="/status" className={styles.quickLink}>
-                        Status Page <span>→</span>
-                      </Link>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* ── ENDPOINTS TAB ── */}
-            {activeTab === 'Endpoints' && (
-              <div className={styles.endpointsSection}>
-                <div className={styles.endpointsHeader}>
-                  <h2 className={styles.sectionTitle}>API Endpoints</h2>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                    {!loadingEndpoints && (
-                      <span className={styles.endpointCount}>{endpoints.length} endpoints</span>
-                    )}
-                    {endpointsProvider && (
-                      <span style={{ fontSize: 12, color: 'var(--text-muted)', fontStyle: 'italic' }}>
-                        ✦ via {endpointsProvider}
-                      </span>
-                    )}
-                  </div>
-                </div>
-
-                {loadingEndpoints ? (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    {[...Array(4)].map((_, i) => (
-                      <Skeleton key={i} height={56} style={{ borderRadius: 8 }} />
-                    ))}
-                  </div>
-                ) : endpoints.length === 0 ? (
-                  <div style={{ textAlign: 'center', padding: '48px 0', color: 'var(--text-muted)' }}>
-                    <div style={{ fontSize: 32, marginBottom: 12 }}>📭</div>
-                    <p>No endpoint documentation available yet.</p>
-                  </div>
-                ) : (
-                  <div className={styles.endpointList}>
-                    {endpoints.map((ep, i) => (
-                      <div key={i} className={styles.endpointCard}>
-                        <div
-                          className={styles.endpointHeader}
-                          onClick={() => setExpandedEndpoint(expandedEndpoint === i ? null : i)}
-                        >
-                          <div className={styles.endpointLeft}>
-                            <span
-                              className={styles.methodBadge}
-                              style={{
-                                background: (METHOD_COLORS[ep.method] || '#64748b') + '20',
-                                color: METHOD_COLORS[ep.method] || '#64748b',
-                                borderColor: (METHOD_COLORS[ep.method] || '#64748b') + '40'
-                              }}
-                            >
-                              {ep.method}
-                            </span>
-                            <code className={styles.endpointPath}>{ep.path}</code>
-                          </div>
-                          <div className={styles.endpointRight}>
-                            <span className={styles.endpointDesc}>{ep.desc}</span>
-                            <span className={styles.expandIcon}>{expandedEndpoint === i ? '▲' : '▼'}</span>
-                          </div>
-                        </div>
-
-                        {expandedEndpoint === i && ep.params?.length > 0 && (
-                          <motion.div
-                            className={styles.endpointParams}
-                            initial={{ opacity: 0, height: 0 }}
-                            animate={{ opacity: 1, height: 'auto' }}
-                            transition={{ duration: 0.2 }}
-                          >
-                            <h4 className={styles.paramsTitle}>Parameters</h4>
-                            <div className={styles.paramsTable}>
-                              <div className={styles.paramsHead}>
-                                <span>Name</span><span>Type</span><span>Required</span><span>Description</span>
-                              </div>
-                              {ep.params.map((p, pi) => (
-                                <div key={pi} className={styles.paramRow}>
-                                  <span className={styles.paramName}>{p.name}</span>
-                                  <span className={styles.paramType}>{p.type || 'string'}</span>
-                                  <span style={{ color: p.required ? 'var(--accent-danger)' : 'var(--text-muted)' }}>
-                                    {p.required ? 'Yes' : 'No'}
-                                  </span>
-                                  <span style={{ color: 'var(--text-secondary)', fontSize: 13 }}>{p.description || p.desc || ''}</span>
-                                </div>
-                              ))}
-                            </div>
-                          </motion.div>
-                        )}
-
-                        {expandedEndpoint === i && (!ep.params || ep.params.length === 0) && (
-                          <motion.div
-                            className={styles.endpointParams}
-                            initial={{ opacity: 0, height: 0 }}
-                            animate={{ opacity: 1, height: 'auto' }}
-                            transition={{ duration: 0.2 }}
-                          >
-                            <p style={{ color: 'var(--text-muted)', fontSize: 13, margin: 0 }}>
-                              No parameters for this endpoint.
-                            </p>
-                          </motion.div>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* ── HEALTH TAB ── */}
-            {activeTab === 'Health' && (
-              <div className={styles.healthSection}>
-                {loadingHealth ? (
-                  <div style={{ display: 'flex', gap: 16, marginBottom: 24 }}>
-                    {[...Array(4)].map((_, i) => <Skeleton key={i} height={80} width="23%" />)}
-                  </div>
-                ) : (
-                  <div className={styles.healthStats}>
-                    {[
-                      { label: 'Uptime (30d)', value: healthData?.uptime30d ? healthData.uptime30d + '%' : displayUptime + '%', color: 'var(--accent-success)' },
-                      { label: 'Avg Latency', value: healthData?.avgLatency ? healthData.avgLatency + 'ms' : (displayLatency ? displayLatency + 'ms' : '—'), color: 'var(--accent-info)' },
-                      { label: 'P99 Latency', value: healthData?.p99Latency ? healthData.p99Latency + 'ms' : '—', color: 'var(--accent-warning)' },
-                      { label: 'Status', value: statusLabel, color: statusColor },
-                    ].map(stat => (
-                      <div key={stat.label} className={styles.healthStat}>
-                        <div className={styles.healthStatValue} style={{ color: stat.color }}>{stat.value}</div>
-                        <div className={styles.healthStatLabel}>{stat.label}</div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                <div className={styles.healthCard}>
-                  <h3 className={styles.sectionTitle}>Uptime — Last 30 Days</h3>
-                  <div className={styles.uptimeBarWrap}>
-                    <div className={styles.uptimeBarBg}>
-                      <div
-                        className={styles.uptimeBarFill}
-                        style={{ width: (healthData?.uptime30d || displayUptime) + '%', background: statusColor }}
-                      />
-                    </div>
-                    <span className={styles.uptimeLabel}>{healthData?.uptime30d || displayUptime}%</span>
-                  </div>
-                </div>
-
-                {(loadingHealth || healthData?.history?.length > 0) && (
-                  <div className={styles.healthCard}>
-                    <h3 className={styles.sectionTitle}>Status History — Last 7 Days</h3>
-                    {loadingHealth ? (
-                      <div style={{ display: 'flex', gap: 12 }}>
-                        {[...Array(7)].map((_, i) => <Skeleton key={i} height={60} width="12%" />)}
-                      </div>
-                    ) : (
-                      <div className={styles.historyRow}>
-                        {healthData.history.map((day, i) => (
-                          <div key={i} className={styles.historyItem}>
-                            <div
-                              className={styles.historyDot}
-                              style={{ background: STATUS_COLORS[day.status] || '#10b981' }}
-                              title={`${day.day}: ${day.status}`}
-                            />
-                            <div className={styles.historyDay}>{day.day}</div>
-                            <div
-                              className={styles.historyUptime}
-                              style={{ color: STATUS_COLORS[day.status] || '#10b981' }}
-                            >
-                              {day.latency ? `${day.latency}ms` : '—'}
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                <div className={styles.healthCard}>
-                  <h3 className={styles.sectionTitle}>Recent Checks</h3>
-                  {loadingHealth ? (
-                    <Skeleton height={80} />
-                  ) : healthData?.logs?.length > 0 ? (
-                    <div className={styles.incidentList}>
-                      {healthData.logs.map((log, i) => (
-                        <div key={i} className={styles.incident}>
-                          <span className={styles.incidentDate}>
-                            {new Date(log.checkedAt).toLocaleString()}
-                          </span>
-                          <span
-                            className={styles.incidentBadge}
-                            style={{
-                              color: STATUS_COLORS[log.status] || '#10b981',
-                              background: (STATUS_COLORS[log.status] || '#10b981') + '18'
-                            }}
-                          >
-                            {log.status}
-                          </span>
-                          <span className={styles.incidentDesc}>
-                            {log.statusCode && `HTTP ${log.statusCode} · `}
-                            {log.latency ? `${log.latency}ms` : 'No latency recorded'}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <p style={{ color: 'var(--text-muted)', fontSize: 14 }}>No health check records yet.</p>
-                  )}
-                </div>
-              </div>
-            )}
-
-            {/* ── REVIEWS TAB ── */}
-            {activeTab === 'Reviews' && (
-              <div className={styles.reviewsSection}>
-                {/* Summary */}
-                <div className={styles.reviewsSummary}>
-                  <div className={styles.reviewsScore}>
-                    {loadingReviews ? (
-                      <Skeleton height={48} width={60} style={{ borderRadius: 8 }} />
-                    ) : (
-                      <>
-                        <div className={styles.bigScore}>{avgRating || '—'}</div>
-                        {avgRating > 0 && <StarRating rating={avgRating} size={20} />}
-                        <div className={styles.reviewsTotal}>{reviews.length} review{reviews.length !== 1 ? 's' : ''}</div>
-                      </>
-                    )}
-                  </div>
-                  <div className={styles.ratingBreakdown}>
-                    {[5,4,3,2,1].map(n => {
-                      const count = reviews.filter(r => r.rating === n).length
-                      const pct = reviews.length ? Math.round(count / reviews.length * 100) : 0
-                      return (
-                        <div key={n} className={styles.ratingRow}>
-                          <span className={styles.ratingRowNum}>{n} ★</span>
-                          <div className={styles.ratingBar}>
-                            <div className={styles.ratingBarFill} style={{ width: pct + '%' }} />
-                          </div>
-                          <span style={{ fontSize: 12, color: 'var(--text-muted)', minWidth: 24 }}>{count}</span>
-                        </div>
-                      )
-                    })}
-                  </div>
-                </div>
-
-                {/* Review list */}
-                {loadingReviews ? (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-                    {[...Array(3)].map((_, i) => <Skeleton key={i} height={120} style={{ borderRadius: 12 }} />)}
-                  </div>
-                ) : (
-                  <div className={styles.reviewList}>
-                    {reviews.length === 0 && (
-                      <p style={{ color: 'var(--text-muted)', textAlign: 'center', padding: '32px 0' }}>
-                        No reviews yet. Be the first to review {displayName}!
-                      </p>
-                    )}
-                    {reviews.map((r, i) => (
-                      <motion.div
-                        key={r.id || i}
-                        className={styles.reviewCard}
-                        initial={{ opacity: 0, y: 16 }}
-                        whileInView={{ opacity: 1, y: 0 }}
-                        viewport={{ once: true }}
-                        transition={{ delay: i * 0.06 }}
-                      >
-                        <div className={styles.reviewTop}>
-                          <div className={styles.reviewAuthorWrap}>
-                            <div className={styles.reviewAvatar}>
-                              {(r.user?.name || 'U').charAt(0).toUpperCase()}
-                            </div>
-                            <div>
-                              <div className={styles.reviewAuthor}>{r.user?.name || 'Anonymous'}</div>
-                              <div className={styles.reviewDate}>
-                                {new Date(r.createdAt).toLocaleDateString()}
-                                {r.isVerified && <span style={{ color: '#10b981', marginLeft: 8, fontSize: 11 }}>✓ Verified</span>}
-                              </div>
-                            </div>
-                          </div>
-                          <StarRating rating={r.rating} />
-                        </div>
-                        {r.title && <h4 className={styles.reviewTitle}>{r.title}</h4>}
-                        <p className={styles.reviewBody}>{r.body}</p>
-                      </motion.div>
-                    ))}
-                  </div>
-                )}
-
-                {/* Write a review */}
-                <div className={styles.reviewCard} style={{ marginTop: 24, background: 'rgba(99,102,241,0.04)', border: '1px solid rgba(99,102,241,0.15)' }}>
-                  <h3 className={styles.sectionTitle} style={{ marginBottom: 16 }}>Write a Review</h3>
-                  <form onSubmit={submitReview}>
-                    <div style={{ marginBottom: 12 }}>
-                      <label style={{ fontSize: 13, color: 'var(--text-secondary)', display: 'block', marginBottom: 6 }}>Rating</label>
-                      <div style={{ display: 'flex', gap: 4 }}>
-                        {[1,2,3,4,5].map(n => (
-                          <button
-                            key={n}
-                            type="button"
-                            onClick={() => setReviewRating(n)}
-                            style={{
-                              background: 'none', border: 'none', cursor: 'pointer', padding: 2,
-                              fontSize: 24, color: n <= reviewRating ? '#f59e0b' : '#334155',
-                              transition: 'color 0.15s'
-                            }}
-                          >★</button>
-                        ))}
-                      </div>
-                    </div>
-                    <div style={{ marginBottom: 12 }}>
-                      <label style={{ fontSize: 13, color: 'var(--text-secondary)', display: 'block', marginBottom: 6 }}>Title (optional)</label>
-                      <input
-                        type="text"
-                        value={reviewTitle}
-                        onChange={e => setReviewTitle(e.target.value)}
-                        placeholder="Summarize your experience"
-                        style={{
-                          width: '100%', padding: '8px 12px', borderRadius: 8, fontSize: 14,
-                          background: 'var(--bg-tertiary)', border: '1px solid var(--border-primary)',
-                          color: 'var(--text-primary)', outline: 'none', boxSizing: 'border-box'
-                        }}
-                      />
-                    </div>
-                    <div style={{ marginBottom: 16 }}>
-                      <label style={{ fontSize: 13, color: 'var(--text-secondary)', display: 'block', marginBottom: 6 }}>Review</label>
-                      <textarea
-                        value={reviewBody}
-                        onChange={e => setReviewBody(e.target.value)}
-                        placeholder="Share your experience with this API…"
-                        rows={4}
-                        required
-                        style={{
-                          width: '100%', padding: '8px 12px', borderRadius: 8, fontSize: 14,
-                          background: 'var(--bg-tertiary)', border: '1px solid var(--border-primary)',
-                          color: 'var(--text-primary)', outline: 'none', resize: 'vertical', boxSizing: 'border-box'
-                        }}
-                      />
-                    </div>
-                    {reviewError && (
-                      <p style={{ color: 'var(--accent-danger)', fontSize: 13, marginBottom: 12 }}>{reviewError}</p>
-                    )}
-                    <button
-                      type="submit"
-                      disabled={submittingReview || !reviewRating || !reviewBody.trim()}
-                      style={{
-                        padding: '8px 20px', borderRadius: 8, fontSize: 14, fontWeight: 600, cursor: 'pointer',
-                        background: 'var(--accent-primary)', color: '#fff', border: 'none',
-                        opacity: (submittingReview || !reviewRating || !reviewBody.trim()) ? 0.5 : 1,
-                        transition: 'opacity 0.15s'
-                      }}
-                    >
-                      {submittingReview ? 'Submitting…' : 'Submit Review'}
-                    </button>
-                    <p style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 8 }}>
-                      You must be signed in to submit a review.
-                    </p>
-                  </form>
-                </div>
-              </div>
-            )}
-
-            {/* ── CODE EXAMPLES TAB ── */}
-            {activeTab === 'Code Examples' && (
-              <div className={styles.codeSection}>
-                <div className={styles.codeLangTabs}>
-                  {CODE_LANGS.map(lang => (
-                    <button
-                      key={lang}
-                      className={`${styles.codeLangTab} ${codeLang === lang ? styles.codeLangActive : ''}`}
-                      onClick={() => setCodeLang(lang)}
-                    >
-                      {lang}
-                    </button>
-                  ))}
-                </div>
-
-                {loadingEndpoints ? (
-                  <Skeleton height={240} style={{ borderRadius: 12, marginTop: 12 }} />
-                ) : currentCode ? (
-                  <>
-                    <div className={styles.codeBlock}>
-                      <div className={styles.codeBlockHeader}>
-                        <span className={styles.codeBlockLang}>{codeLang}</span>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                          {endpointsProvider && (
-                            <span style={{ fontSize: 12, color: 'var(--text-muted)', fontStyle: 'italic' }}>
-                              ✦ via {endpointsProvider}
-                            </span>
-                          )}
-                          <button className={styles.copyBtn} onClick={copyCode}>
-                            {copied ? '✓ Copied!' : 'Copy'}
-                          </button>
-                        </div>
-                      </div>
-                      <pre className={styles.codePre}>
-                        <code>{currentCode}</code>
-                      </pre>
-                    </div>
-                    <div className={styles.codeNote}>
-                      <span>💡</span>
-                      Replace <code>YOUR_API_KEY</code> with your actual API key from the {displayName} dashboard.
-                    </div>
-                  </>
-                ) : (
-                  <div style={{ textAlign: 'center', padding: '48px 0', color: 'var(--text-muted)' }}>
-                    <div style={{ fontSize: 32, marginBottom: 12 }}>📝</div>
-                    <p>Code examples will appear here once endpoints are loaded.</p>
-                    <p style={{ fontSize: 13 }}>Try visiting the Endpoints tab first.</p>
-                  </div>
-                )}
-              </div>
-            )}
-
-          </motion.div>
+function Endpoints({ slug, baseUrl }) {
+  const tryable = baseUrl && !/YOUR_|<|>/.test(baseUrl)
+  const { data, loading } = useJson(`/api/endpoints?apiId=${slug}`)
+  const [lang, setLang] = useState('javascript')
+  if (loading) return <div className="stack gap-3"><Skeleton h={44} /><Skeleton h={44} /><Skeleton h={44} /></div>
+  const endpoints = data?.endpoints || []
+  if (!endpoints.length) return <EmptyState title="No endpoints listed">Check the provider’s documentation for the full reference.</EmptyState>
+  const snippets = data.codeSnippets || {}
+  return (
+    <div className="stack gap-6">
+      {(data.source === 'db' || data.source === 'spec') && (
+        <p className="small muted" style={{ margin: 0 }}>From the provider’s published OpenAPI specification{data.total > endpoints.length ? `: first ${endpoints.length} of ${data.total} endpoints` : ''}.</p>
+      )}
+      {data.source !== 'db' && data.source !== 'spec' && (
+        <div className="notice">
+          <Icon name="spark" size={16} />
+          <span>These endpoints were extracted by AI from public documentation. Verify them against the official reference before relying on them.</span>
         </div>
+      )}
+      <div className="card">
+        {endpoints.map((ep, i) => (
+          <div key={i} className={styles.endpoint}>
+            <span className={`${styles.method} ${styles['m' + ep.method]}`}>{ep.method}</span>
+            <code className={styles.path}>{ep.path}</code>
+            <span className="small muted">{ep.desc}</span>
+            {tryable && (
+              <Link className={`btn btn-ghost btn-sm ${styles.try}`} href={`/playground?method=${ep.method}&url=${encodeURIComponent(joinUrl(baseUrl, ep.path))}`}>
+                Try <Icon name="arrow-right" size={13} />
+              </Link>
+            )}
+          </div>
+        ))}
       </div>
+      {Object.keys(snippets).length > 0 && (
+        <div className="card">
+          <div className="card-header">
+            <div className="tabs" role="tablist" style={{ border: 0 }}>
+              {LANGS.filter(([k]) => snippets[k]).map(([k, label]) => (
+                <button key={k} role="tab" className="tab" aria-selected={lang === k} onClick={() => setLang(k)}>{label}</button>
+              ))}
+            </div>
+            {snippets[lang] && <CopyButton text={snippets[lang]} />}
+          </div>
+          <pre className="code-block" style={{ border: 0, borderRadius: 0 }}>{snippets[lang] || 'No example for this language.'}</pre>
+        </div>
+      )}
+    </div>
+  )
+}
+
+/* ------------------------------------------------------------------ Reviews */
+
+function Stars({ value, onChange, size = 16 }) {
+  return (
+    <div className="row gap-1" role={onChange ? 'radiogroup' : undefined} aria-label="Rating">
+      {[1, 2, 3, 4, 5].map((n) => (
+        <button
+          key={n}
+          type="button"
+          className={styles.star}
+          style={{ color: n <= value ? 'var(--warn)' : 'var(--border-strong)', cursor: onChange ? 'pointer' : 'default' }}
+          onClick={onChange ? () => onChange(n) : undefined}
+          disabled={!onChange}
+          aria-label={`${n} star${n > 1 ? 's' : ''}`}
+        >
+          <Icon name="star-filled" size={size} />
+        </button>
+      ))}
+    </div>
+  )
+}
+
+function Reviews({ slug, signedIn }) {
+  const { data, loading, reload } = useJson(`/api/reviews?apiId=${slug}`)
+  const [form, setForm] = useState({ rating: 0, title: '', body: '' })
+  const [state, setState] = useState({ sending: false, error: '' })
+
+  async function submit(e) {
+    e.preventDefault()
+    if (!form.rating) return setState({ sending: false, error: 'Choose a rating.' })
+    if (form.body.trim().length < 20) return setState({ sending: false, error: 'Write at least a couple of sentences.' })
+    setState({ sending: true, error: '' })
+    const res = await fetch('/api/reviews', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ apiId: slug, ...form }) })
+    const d = await res.json().catch(() => ({}))
+    if (!res.ok) return setState({ sending: false, error: d.error || 'Could not post review.' })
+    setForm({ rating: 0, title: '', body: '' })
+    setState({ sending: false, error: '' })
+    reload()
+  }
+
+  const reviews = data?.reviews || []
+  return (
+    <div className={styles.reviewsLayout}>
+      <div>
+        {loading ? <Skeleton h={80} /> : reviews.length === 0 ? (
+          <EmptyState title="No reviews yet">Be the first to share how working with this API went.</EmptyState>
+        ) : (
+          <>
+            <div className={styles.reviewSummary}>
+              <span className={styles.reviewAvg}>{data.avgRating}</span>
+              <Stars value={Math.round(data.avgRating)} />
+              <span className="small subtle">{data.totalCount} review{data.totalCount === 1 ? '' : 's'}</span>
+            </div>
+            <ul className={styles.reviewList}>
+              {reviews.map((r) => (
+                <li key={r.id}>
+                  <div className="row gap-2"><Stars value={r.rating} size={13} /><span className="tiny subtle">{r.user?.name || 'Developer'} · {formatDate(r.createdAt)}</span></div>
+                  {r.title && <div className={styles.reviewTitle}>{r.title}</div>}
+                  <p className="small">{r.body}</p>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+      </div>
+      <div className="card card-pad">
+        <div className={styles.sectionTitle}>Write a review</div>
+        {signedIn ? (
+          <form onSubmit={submit}>
+            <div className="field"><Stars value={form.rating} onChange={(n) => setForm({ ...form, rating: n })} size={22} /></div>
+            <div className="field">
+              <label className="label" htmlFor="rt">Title</label>
+              <input id="rt" className="input" maxLength={120} value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} placeholder="Summary in a few words" />
+            </div>
+            <div className="field">
+              <label className="label" htmlFor="rb">Your experience</label>
+              <textarea id="rb" className="textarea" rows={5} maxLength={2000} value={form.body} onChange={(e) => setForm({ ...form, body: e.target.value })} placeholder="Docs, reliability, support, pricing…" />
+            </div>
+            {state.error && <p className="error-text" style={{ marginBottom: 12 }}>{state.error}</p>}
+            <button className="btn btn-primary btn-block" disabled={state.sending}>{state.sending ? 'Posting…' : 'Post review'}</button>
+          </form>
+        ) : (
+          <div className="small muted">
+            <p style={{ marginBottom: 12 }}>Sign in to review this API.</p>
+            <Link href={`/signin?callbackUrl=/discover/${slug}`} className="btn btn-secondary btn-block">Sign in</Link>
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
+/* ------------------------------------------------------------------ Page */
+
+export default function ApiDetailPage({ params }) {
+  const { apiId } = use(params)
+  const router = useRouter()
+  const { data, loading, error } = useJson(`/api/apis/${apiId}`)
+  const [tab, setTab] = useState('Overview')
+  // Local changes (save / alerts) layered over what the server said
+  const [viewerChanges, setViewerChanges] = useState({})
+  const viewer = data?.viewer ? { ...data.viewer, ...viewerChanges } : null
+  const [toast, setToast] = useState('')
+
+  async function toggle(kind) {
+    if (!viewer?.signedIn) return router.push(`/signin?callbackUrl=/discover/${apiId}`)
+    const url = kind === 'save' ? '/api/saved' : '/api/subscriptions'
+    const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ apiSlug: api.slug, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone }) })
+    const d = await res.json().catch(() => ({}))
+    if (!res.ok) return flash(d.error || 'Something went wrong')
+    if (kind === 'save') { setViewerChanges((v) => ({ ...v, saved: d.saved })); flash(d.saved ? 'Saved to your dashboard' : 'Removed from saved') }
+    else { setViewerChanges((v) => ({ ...v, subscribed: d.subscribed })); flash(d.subscribed ? 'Following: it appears in your 9:00 summary' : 'Alerts off') }
+  }
+  function flash(msg) { setToast(msg); setTimeout(() => setToast(''), 2500) }
+
+  if (loading) {
+    return <div className="page"><div className="container stack gap-4"><Skeleton w={120} /><Skeleton w="40%" h={36} /><Skeleton h={200} /></div></div>
+  }
+  if (error || !data?.api) {
+    return (
+      <div className="page"><div className="container">
+        <EmptyState title="API not found" action={<Link href="/discover" className="btn btn-secondary btn-sm">Back to Discover</Link>}>
+          {error === 'API not found' ? 'There is no API with this name in the catalog.' : 'The catalog could not be loaded. Try again shortly.'}
+        </EmptyState>
+      </div></div>
+    )
+  }
+
+  const api = data.api
+  const status = api.currentStatus.toLowerCase()
+
+  return (
+    <div className="page">
+      <div className="container">
+        <Link href="/discover" className={styles.back}><Icon name="arrow-left" size={14} /> Discover</Link>
+
+        <header className={styles.header}>
+          <ApiLogo domain={api.domain} name={api.name} size={56} />
+          <div className={styles.headerText}>
+            <div className="row gap-3" style={{ flexWrap: 'wrap' }}>
+              <h1>{api.name}</h1>
+              <StatusBadge status={status} />
+            </div>
+            <p>{api.description}</p>
+            <div className={styles.headerMeta}>
+              <span className="badge">{api.categoryLabel}</span>
+              {api.websiteUrl && <a href={api.websiteUrl} target="_blank" rel="noreferrer">Website <Icon name="external" size={12} /></a>}
+              {api.docsUrl && <a href={api.docsUrl} target="_blank" rel="noreferrer">Docs <Icon name="external" size={12} /></a>}
+              {api.statusPageUrl && <a href={api.statusPageUrl} target="_blank" rel="noreferrer">Status page <Icon name="external" size={12} /></a>}
+            </div>
+          </div>
+          <div className={styles.headerActions}>
+            <button className="btn btn-secondary" aria-pressed={!!viewer?.saved} onClick={() => toggle('save')}>
+              <Icon name={viewer?.saved ? 'bookmark-filled' : 'bookmark'} size={15} /> {viewer?.saved ? 'Saved' : 'Save'}
+            </button>
+            <button className={`btn ${viewer?.subscribed ? 'btn-secondary' : 'btn-primary'}`} aria-pressed={!!viewer?.subscribed} onClick={() => toggle('alerts')}>
+              <Icon name={viewer?.subscribed ? 'bell-filled' : 'bell'} size={15} /> {viewer?.subscribed ? 'Alerts on' : 'Get alerts'}
+            </button>
+          </div>
+        </header>
+
+        <div className={styles.quick}>
+          <Stat label="Status" value={<span className="row gap-2" style={{ fontSize: 15 }}><StatusDot status={status} />{STATUS_LABEL[status]}</span>} hint={api.lastCheckedAt ? `checked ${timeAgo(api.lastCheckedAt)}` : 'awaiting first check'} />
+          <Stat label="Uptime, 30 days" value={pct(api.uptime30d)} />
+          <Stat label="Avg response" value={ms(api.avgLatency)} hint={api.p95Latency ? `p95 ${ms(api.p95Latency)}` : null} />
+          <Stat label="Releases tracked" value={api._count?.changelogs ?? 0} />
+          <Stat label="Rating" value={api.rating != null ? `${api.rating} / 5` : '—'} hint={api.reviewCount ? `${api.reviewCount} review${api.reviewCount > 1 ? 's' : ''}` : 'no reviews yet'} />
+        </div>
+
+        <div className="tabs" role="tablist" style={{ marginBottom: 24 }}>
+          {TABS.map((t) => <button key={t} role="tab" className="tab" aria-selected={tab === t} onClick={() => setTab(t)}>{t}</button>)}
+        </div>
+
+        {tab === 'Overview' && <Overview api={api} />}
+        {tab === 'Health' && <Health slug={api.slug} monitored={api.monitored !== false} />}
+        {tab === 'Releases' && <Releases slug={api.slug} />}
+        {tab === 'Endpoints' && <Endpoints slug={api.slug} baseUrl={api.baseUrl} />}
+        {tab === 'Reviews' && <Reviews slug={api.slug} signedIn={!!viewer?.signedIn} />}
+      </div>
+      {toast && <div className="toast" role="status">{toast}</div>}
     </div>
   )
 }
