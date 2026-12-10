@@ -96,6 +96,6 @@ export async function POST(request) {
     return Response.json({ review })
   } catch (err) {
     console.error('[/api/reviews POST]', err)
-    return Response.json({ error: err.message }, { status: 500 })
+    return Response.json({ error: 'Could not save the review. Try again.' }, { status: 500 })
   }
 }

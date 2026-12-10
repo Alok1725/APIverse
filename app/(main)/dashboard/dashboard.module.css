@@ -72,3 +72,13 @@ a.name:hover { text-decoration: underline; text-underline-offset: 3px; }
 .pref { display: flex; gap: 10px; align-items: flex-start; font-size: 13.5px; line-height: 1.5; color: var(--text-2); cursor: pointer; }
 .pref input { margin-top: 3px; flex-shrink: 0; }
 .pref b { color: var(--text); font-weight: 600; }
+
+/* Account security */
+.security { display: grid; gap: 12px; padding: 14px 18px 16px; }
+.setup { display: flex; gap: 14px; align-items: flex-start; flex-wrap: wrap; }
+.qr { border: 1px solid var(--border); border-radius: 8px; background: #fff; padding: 6px; }
+.key { display: inline-block; font-family: var(--font-mono, ui-monospace, monospace); font-size: 13px; letter-spacing: .04em; padding: 4px 8px; border: 1px solid var(--border); border-radius: 6px; word-break: break-all; }
+.codeForm { display: flex; gap: 8px; flex-wrap: wrap; }
+.codeForm .input { flex: 1 1 140px; min-width: 0; }
+.codes { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--border); border-radius: 8px; }
+.codeList { margin: 0; font-family: var(--font-mono, ui-monospace, monospace); font-size: 13px; line-height: 1.7; columns: 2; }

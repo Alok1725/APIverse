@@ -20,7 +20,8 @@ async function unsubscribe(token) {
 // Links in emails land on a confirmation page: mail scanners open links, so GET changes nothing
 export async function GET(request) {
   const t = new URL(request.url).searchParams.get('t') || ''
-  return Response.redirect(new URL(`/unsubscribe?t=${encodeURIComponent(t)}`, request.url), 303)
+  // Relative Location: behind Render's proxy request.url is the internal localhost:10000 address
+  return new Response(null, { status: 303, headers: { Location: `/unsubscribe?t=${encodeURIComponent(t)}` } })
 }
 
 // POST from the confirmation page ({ t }) or a mail app's one-click button (?t=…, RFC 8058)

@@ -158,8 +158,10 @@ export default function Navbar() {
           <ThemeToggle />
           {status === 'loading' ? (
             <span className={styles.avatar} style={{ opacity: 0.3 }} />
-          ) : session ? (
+          ) : session?.user ? (
             <UserMenu session={session} />
+          ) : session?.mfaPending ? (
+            <Link href="/signin/verify" className="btn btn-secondary btn-sm">Finish sign-in</Link>
           ) : (
             <div className={styles.authBtns}>
               <Link href="/signin" className="btn btn-ghost btn-sm">Sign in</Link>
@@ -184,7 +186,7 @@ export default function Navbar() {
           ))}
           <Link href="/status" className={styles.mobileLink}>Status</Link>
           <div className={styles.mobileFooter}>
-            {session ? (
+            {session?.user ? (
               <>
                 <Link href="/dashboard" className="btn btn-secondary btn-block">Dashboard</Link>
                 <button className="btn btn-ghost btn-block" onClick={() => signOut({ callbackUrl: '/' })}>Sign out</button>

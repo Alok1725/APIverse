@@ -123,10 +123,19 @@ All environment variables are documented in [.env.example](.env.example).
 
 ## Security notes
 
-- Passwords are hashed with scrypt; accounts created before passwords were stored must sign up again or use GitHub/Google.
-- The Playground proxy resolves DNS and refuses private, loopback, link-local and metadata addresses, and does not follow redirects.
-- Rate limits: search 60/h per IP, sign-up 10/h per IP, contact 5/h per IP, Compose 25/day and Playground 200/day per account.
-- Webhook URLs must be public `https://` addresses.
+- **Passwords**: scrypt with a random salt and constant-time comparison. Sign-in is limited to 10 attempts per account and 30 per IP every 15 minutes.
+- **Email verification**: a new account has no password until the owner clicks the link sent to the address (24 h, one use). Each sign-up link carries its own password hash, so someone who signs up with another person's address never learns the password of the account the owner confirms. Sign-up gives the same answer whether or not the address is registered. GitHub/Google sign-in is accepted only with an email the provider has verified; it also clears the password of an unconfirmed account with that address.
+- **Password reset**: a one-use link valid for 1 hour; the answer never reveals whether an account exists. A reset signs out every other session (checked every 5 minutes, `AUTH_RECHECK_SECONDS`).
+- **Two-factor sign-in** (optional, Dashboard → Account security): authenticator-app codes (TOTP, RFC 6238, built on `node:crypto`) plus 8 one-time recovery codes. The secret is stored AES-256-GCM-encrypted with a key derived from `NEXTAUTH_SECRET` (keep it unchanged), recovery codes as SHA-256 hashes; a code cannot be reused, and 10 wrong codes lock the step for 15 minutes. Until the code is entered the session has no user, so every page and API treats it as signed out. Turning 2FA off needs a valid code.
+- **One-time links**: only the SHA-256 of each token is stored; a link is deleted when used. Account emails are limited to 3 per address an hour.
+- **Server-side request forgery**: the Playground proxy and user webhooks go through `lib/netguard.js`, which resolves DNS and refuses private, loopback, link-local and cloud-metadata addresses (also when spelled in decimal/hex/IPv6, or behind a DNS name pointing inward) and URLs with credentials. Webhooks are re-checked when sent; neither follows redirects.
+- **Cross-site requests**: the session cookie is `SameSite=Lax`, and the middleware (`proxy.js`) refuses any state-changing `/api` call whose `Origin` is another site. No CORS headers are sent, so other sites cannot read the API from a browser.
+- **Headers**: Content-Security-Policy (no third-party scripts, no framing, forms only to this site and the OAuth providers), HSTS, `X-Content-Type-Options`, `X-Frame-Options: DENY`, `Referrer-Policy`, `Permissions-Policy`; `X-Powered-By` removed.
+- **Rate limits** (Redis, per IP from Cloudflare's `CF-Connecting-IP`, which clients cannot forge): search 60/h, sign-up 10/h, contact 5/h, Radar sign-up 10/h, AI endpoint drafts 20/h; Compose 25/day and Playground 200/day per account.
+- **Email**: Radar sign-ups are double opt-in (nothing is sent until the owner confirms; at most 3 confirmation emails per address a day). Every email has a one-click unsubscribe (RFC 8058). Email content is HTML-escaped.
+- **Data access**: every saved API, follow, composition and review query is scoped to the signed-in user; `/admin/emails` is limited to `ADMIN_EMAILS`.
+- **Errors**: API responses and the public status page never include raw error messages (no hostnames or stack details).
+- **Dependencies**: `npm audit` reports 0 known vulnerabilities; `overrides` pins the patched nodemailer for Auth.js too.
 
 ---
 
@@ -134,7 +143,7 @@ All environment variables are documented in [.env.example](.env.example).
 
 ```
 app/
-  (auth)/            sign in, sign up
+  (auth)/            sign in, sign up, 2FA code, email confirmation, password reset
   (main)/            discover, observatory, radar, compose, playground, dashboard, docs, status …
   api/               route handlers (catalog, health, changelog, alerts, compose, proxy …)
 components/

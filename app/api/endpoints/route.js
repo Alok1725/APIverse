@@ -1,6 +1,7 @@
 import { db } from '@/lib/db'
 import { aiGateway } from '@/lib/ai/gateway'
 import { endpointsFromSpec } from '@/lib/openapi'
+import { rateLimit, clientKey } from '@/lib/rateLimit'
 
 const SLUG_MAP = {
   googlemaps: 'google-maps',
@@ -94,7 +95,10 @@ export async function GET(request) {
       })
     }
 
-    // 4. Generate via AI — targeted prompt for endpoint listing
+    // 4. Generate via AI — targeted prompt for endpoint listing. Each call
+    // spends free AI quota, so callers get 20 fresh drafts an hour.
+    const limited = await rateLimit(`endpoints-ai:${clientKey(request)}`, 20, 3600)
+    if (!limited.ok) return Response.json({ endpoints: [], codeSnippets: null, error: 'Too many new endpoint drafts from your network. Try again within the hour.' }, { status: 429 })
     const baseUrl = api.baseUrl || `https://api.${apiId}.com/v1`
     const genPrompt = `List 6 real API endpoints for the ${api.name} API (${api.category}).
 Base URL: ${baseUrl}
@@ -148,6 +152,6 @@ Return ONLY a valid JSON object like this:
     return Response.json({ endpoints, codeSnippets, source: 'ai', provider })
   } catch (err) {
     console.error('[/api/endpoints]', err)
-    return Response.json({ endpoints: [], codeSnippets: null, error: err.message })
+    return Response.json({ endpoints: [], codeSnippets: null, error: 'Endpoints are unavailable right now.' })
   }
 }

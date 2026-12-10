@@ -160,21 +160,42 @@ async function forgetUnmonitored(ids) {
   return r.count
 }
 
+/**
+ * Google keeps a public directory of the APIs it currently serves. A Google
+ * entry missing from it has been shut down or replaced (Google+, Glass
+ * Mirror, Cloud IoT…), yet googleapis.com still answers its old address with
+ * a 404, which would read as "up". Returns the live API names, or null when
+ * the directory can't be read (then nothing is excluded).
+ */
+async function liveGoogleApis() {
+  try {
+    const res = await fetch('https://www.googleapis.com/discovery/v1/apis', { signal: AbortSignal.timeout(20_000) })
+    if (!res.ok) return null
+    const names = new Set((await res.json()).items?.map((i) => i.name))
+    return names.size > 100 ? names : null
+  } catch {
+    return null
+  }
+}
+
 export async function rankJob() {
   if (!Object.keys(ranks()).length) return { skipped: 'data/domain-ranks.json missing (see scripts/build-domain-ranks.mjs)' }
   const apis = await db.api.findMany({
-    select: { id: true, name: true, source: true, tags: true, websiteUrl: true, docsUrl: true, baseUrl: true, healthCheckUrl: true, statusPageUrl: true, openApiUrl: true, monitored: true, currentStatus: true, uptime30d: true },
+    select: { id: true, name: true, source: true, tags: true, websiteUrl: true, docsUrl: true, baseUrl: true, healthCheckUrl: true, statusPageUrl: true, openApiUrl: true, monitored: true, currentStatus: true, uptime30d: true, externalId: true },
   })
 
+  const google = await liveGoogleApis()
   // Score: domain rank, curated boost, then spread repeats of one provider
   const byDomain = new Map()
   for (const a of apis) {
+    const gname = a.externalId?.match(/^apis\.guru:googleapis\.com:([^:]+)/)?.[1]
+    a.retired = !!(google && gname && !google.has(gname))
     a.domain = domainOf(a)
     // Imported entries whose name lacks the provider's brand ("portal", "Relay",
     // "Web Search Client") are usually obscure sub-services of big providers
     const brand = a.domain?.split('.')[0]
     a.branded = !!brand && brand.length > 2 && a.name.toLowerCase().replace(/[^a-z0-9]/g, '').includes(brand)
-    a.base = (ranks()[a.domain] || UNRANKED) * (a.source === 'curated' ? 0.25 : a.branded ? 1 : 10)
+    a.base = (ranks()[a.domain] || UNRANKED) * (a.source === 'curated' ? 0.25 : a.branded ? 1 : 10) * (a.retired ? 1000 : 1)
     const key = a.domain || a.id
     if (!byDomain.has(key)) byDomain.set(key, [])
     byDomain.get(key).push(a)
@@ -194,7 +215,7 @@ export async function rankJob() {
   // Tiers: curated always; then the most popular imported ones whose address
   // answers. Candidates are checked in popularity order, a batch at a time,
   // until both tiers are full; one that fails gives its slot to the next.
-  const candidates = apis.filter((a) => a.source !== 'curated' && a.base < UNRANKED)
+  const candidates = apis.filter((a) => a.source !== 'curated' && !a.retired && a.base < UNRANKED)
   const qualified = []
   let rejected = 0
   for (let i = 0; i < candidates.length && qualified.length < TOP + SECOND; i += 48) {
@@ -240,6 +261,7 @@ export async function rankJob() {
     monitored: apis.filter((a) => a.nextMonitored).length,
     tier15min: apis.filter((a) => a.nextMonitored && a.checkEvery === 15).length,
     tierHourly: tier2.size,
+    retiredGoogleApis: google ? apis.filter((a) => a.retired).length : 'directory unavailable',
     candidatesRejected: rejected,
     prepared: toPrepare.length,
     droppedCleared: cleared,

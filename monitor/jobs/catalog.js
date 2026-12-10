@@ -10,7 +10,8 @@
  * (monitored = false); the hand-curated APIs stay monitored. Re-running only
  * adds entries that are new since the last run.
  */
-import { db, log } from '../lib/util.js'
+import { db, log, mapLimit } from '../lib/util.js'
+import { registrableDomain } from './rank.js'
 
 const APIS_GURU = 'https://api.apis.guru/v2/list.json'
 const PUBLIC_APIS = 'https://raw.githubusercontent.com/public-apis/public-apis/master/README.md'
@@ -199,11 +200,114 @@ function fromPublicApis(md) {
   return rows
 }
 
+const FILLER = new Set(['api', 'apis', 'rest', 'web', 'the', 'service', 'services', 'documentation', 'specification', 'reference', 'public', 'open', 'official', 'google', 'amazon', 'aws', 'microsoft', 'azure', 'platform', 'connect', 'and', 'for', 'of'])
+const NOT_MAIN = /instead|deprecated|legacy|webhook|plugin|\bbeta\b|\buser api\b|publish/i
+const words = (s, brand) => new Set(String(s).toLowerCase().normalize('NFD').replace(/[^a-z0-9 ]/g, ' ').split(/\s+/)
+  .filter((w) => w && !FILLER.has(w) && w !== brand && !/^v?\d+(\.\d+)*$/.test(w)))
+const sameWords = (a, b) => a.size > 0 && a.size === b.size && [...a].every((x) => b.has(x))
+
+/**
+ * Gives APIs without a spec (hand-picked and public-apis entries) the
+ * provider's published OpenAPI spec from APIs.guru, so their endpoints are
+ * real instead of an AI draft. Strict on purpose: same provider domain AND
+ * the same product name ("YouTube Data API" ↔ "YouTube Data API v3",
+ * "AWS S3" ↔ service key s3), or, for an API named after the provider
+ * ("Plaid", "Slack API"), the provider's one main spec. A wrong spec would be
+ * worse than an AI draft that says it is one.
+ */
+export async function linkSpecs(list) {
+  const byDomain = new Map()
+  for (const [key, entry] of Object.entries(list)) {
+    const [provider, service] = key.split(':')
+    const v = entry.versions?.[entry.preferred]
+    if (!v?.swaggerUrl || NOT_MAIN.test(v.info?.title || '')) continue
+    const d = registrableDomain(`https://${provider}`)
+    if (!byDomain.has(d)) byDomain.set(d, [])
+    byDomain.get(d).push({ service, title: v.info.title, url: v.swaggerUrl })
+  }
+  const apis = await db.api.findMany({
+    where: { source: { not: 'apis.guru' }, openApiUrl: null },
+    select: { id: true, name: true, websiteUrl: true, docsUrl: true, baseUrl: true },
+  })
+  let linked = 0
+  for (const a of apis) {
+    const domains = [...new Set([a.websiteUrl, a.docsUrl, a.baseUrl].filter(Boolean).map(registrableDomain).filter(Boolean))]
+    for (const d of domains) {
+      const specs = byDomain.get(d)
+      if (!specs) continue
+      const brand = d.split('.')[0]
+      const mine = words(a.name, brand)
+      let pick = specs.find((s) => sameWords(mine, words(s.title, brand)) || (s.service && sameWords(mine, words(s.service.replace(/[-_.]/g, ' '), brand))))
+      if (!pick && mine.size === 0) {
+        const main = specs.filter((s) => words(s.title, '').has(brand))
+        pick = main.find((s) => !s.service) || (specs.length === 1 ? main[0] : null)
+      }
+      if (pick) {
+        await db.api.update({ where: { id: a.id }, data: { openApiUrl: pick.url } })
+        linked++
+        break
+      }
+    }
+  }
+  return linked
+}
+
+// Hosting platforms: their domain belongs to the host, not to the API's provider
+const SHARED_HOSTS = new Set(['azurewebsites.net', 'herokuapp.com', 'appspot.com', 'github.io', 'gitlab.io', 'netlify.app', 'vercel.app', 'workers.dev', 'pages.dev', 'apache.org', 'service.gov.uk', 'amazonaws.com', 'cloudfunctions.net', 'web.app', 'firebaseapp.com', 'onrender.com', 'fly.dev', 'glitch.me', 'repl.co'])
+const DOCS_PATHS = (d) => [`https://developer.${d}/`, `https://developers.${d}/`, `https://docs.${d}/`, `https://${d}/developers`, `https://${d}/docs`, `https://${d}/api`, `https://www.${d}/developers`, `https://www.${d}/docs`]
+
+/** A page that is really just the homepage ("/", "/en-us"), a sign-in wall or a blog post is not documentation. */
+function isDocsPage(url) {
+  let u
+  try { u = new URL(url) } catch { return false }
+  if (/(^|\.)(accounts?|login|signin|auth)\./i.test(u.hostname) || /sign-?in|log-?in|\/auth\b|\/blog\//i.test(u.pathname + u.search)) return false
+  const isDocsHost = /^(docs|developers?|dev|api)\./i.test(u.hostname)
+  return isDocsHost || !/^\/([a-z]{2}(-[a-z]{2})?\/?)?$/i.test(u.pathname)
+}
+
+async function findDocsSite(domain) {
+  for (const url of DOCS_PATHS(domain)) {
+    try {
+      const res = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(8000), headers: { 'user-agent': 'Mozilla/5.0 (compatible; APIverse-Monitor/1.0)' } })
+      res.body?.cancel()
+      if (res.ok && /html/.test(res.headers.get('content-type') || '') && isDocsPage(res.url)) return res.url
+    } catch { /* try the next address */ }
+  }
+  return null
+}
+
+/**
+ * Many APIs.guru specs only name the provider's homepage. Look for the
+ * provider's developer site at the usual addresses (developer., docs.,
+ * /developers…) and store it as the docs link when one really answers.
+ * One lookup per provider domain.
+ */
+export async function linkDocs() {
+  const rows = await db.api.findMany({ where: { docsUrl: null, websiteUrl: { not: null } }, select: { id: true, websiteUrl: true } })
+  const byDomain = new Map()
+  for (const r of rows) {
+    const d = registrableDomain(r.websiteUrl)
+    if (!d || SHARED_HOSTS.has(d) || /\.(local|test|example)$/.test(d)) continue
+    if (!byDomain.has(d)) byDomain.set(d, [])
+    byDomain.get(d).push(r.id)
+  }
+  const domains = [...byDomain.keys()]
+  const found = await mapLimit(domains, 12, (d) => findDocsSite(d).catch(() => null))
+  let linked = 0
+  for (let i = 0; i < domains.length; i++) {
+    if (!found[i]) continue
+    const r = await db.api.updateMany({ where: { id: { in: byDomain.get(domains[i]) }, docsUrl: null }, data: { docsUrl: found[i] } })
+    linked += r.count
+  }
+  return { domains: domains.length, docsLinked: linked }
+}
+
 export async function importJob() {
   const [guruRaw, publicRaw] = await Promise.allSettled([fetchText(APIS_GURU), fetchText(PUBLIC_APIS)])
   const candidates = []
   const errors = []
-  if (guruRaw.status === 'fulfilled') candidates.push(...fromApisGuru(JSON.parse(guruRaw.value)))
+  const guruList = guruRaw.status === 'fulfilled' ? JSON.parse(guruRaw.value) : null
+  if (guruList) candidates.push(...fromApisGuru(guruList))
   else errors.push(`apis.guru: ${guruRaw.reason.message}`)
   if (publicRaw.status === 'fulfilled') candidates.push(...fromPublicApis(publicRaw.value))
   else errors.push(`public-apis: ${publicRaw.reason.message}`)
@@ -251,7 +355,10 @@ export async function importJob() {
     log('import', `created ${created}/${fresh.length}`)
   }
 
+  if (guruList) linkedSpecs += await linkSpecs(guruList)
+  const docs = await linkDocs()
   return {
+    docsLinked: docs.docsLinked,
     candidates: candidates.length,
     created,
     duplicates,

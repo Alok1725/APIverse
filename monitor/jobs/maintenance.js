@@ -61,7 +61,7 @@ export async function digestJob() {
       include: { api: { select: { name: true } } },
     }),
     db.incident.findMany({ where: { startedAt: { gte: since } }, include: { api: { select: { name: true } } }, take: 10 }),
-    db.alertSubscription.findMany({ where: { alertType: 'all' } }),
+    db.alertSubscription.findMany({ where: { alertType: 'all', confirmedAt: { not: null } } }),
   ])
   if (!changes.length && !incidents.length) return { skipped: 'nothing happened this week' }
 

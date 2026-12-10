@@ -7,6 +7,7 @@
  * free tier (needs a verified domain to reach anyone but the account owner).
  */
 
+import { isPublicUrl } from '../../lib/netguard.js'
 import nodemailer from 'nodemailer'
 
 const PRIVATE_HOST = /^(localhost|127\.|10\.|0\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|192\.168\.|\[?::1\]?$|\[?f[cd])/i
@@ -94,8 +95,11 @@ export async function sendWebhook(url, { title, text, link, event }) {
   else if (/(^|\.)discord(app)?\.com$/.test(host)) body = { content: line.replace(/\*/g, '**') }
   else body = { source: 'apiverse', title, text, link, event }
 
+  // Re-checked at send time: DNS can change after the URL was saved
+  if (!(await isPublicUrl(url, { httpsOnly: true }))) throw new Error('webhook URL is not a public https address')
   const res = await fetch(url, {
     method: 'POST',
+    redirect: 'manual', // a redirect could point inside the network
     signal: AbortSignal.timeout(10_000),
     headers: { 'content-type': 'application/json', 'user-agent': 'APIverse-Monitor/1.0' },
     body: JSON.stringify(body),
@@ -115,7 +119,7 @@ const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&l
  * With a trackId the link goes through /api/email/c/<id> (counts the click,
  * then redirects) and a 1×1 image from /api/email/o/<id> counts the open.
  */
-export function emailHtml({ heading, lines, link, linkLabel = 'Open in APIverse', trackId, unsubscribeUrl }) {
+export function emailHtml({ heading, lines, link, linkLabel = 'Open in APIverse', trackId, unsubscribeUrl, footer }) {
   const href = link && trackId ? appUrl(`/api/email/c/${trackId}`) : link
   const pixel = trackId ? `<img src="${esc(appUrl(`/api/email/o/${trackId}`))}" width="1" height="1" alt="" style="display:block;border:0;width:1px;height:1px">` : ''
   return `<!doctype html><html><body style="margin:0;padding:24px;background:#f6f6f7;font-family:-apple-system,Segoe UI,Roboto,sans-serif;color:#18181b">
@@ -126,7 +130,7 @@ export function emailHtml({ heading, lines, link, linkLabel = 'Open in APIverse'
 ${lines.map((l) => `<p style="font-size:14px;line-height:1.6;margin:0 0 8px;color:#3f3f46">${esc(l)}</p>`).join('')}
 ${href ? `<p style="margin:20px 0 0"><a href="${esc(href)}" style="display:inline-block;background:#18181b;color:#fff;text-decoration:none;padding:10px 16px;border-radius:6px;font-size:14px">${esc(linkLabel)}</a></p>` : ''}
 </td></tr></table>
-<p style="text-align:center;font-size:12px;color:#a1a1aa;margin-top:16px">You get this because you subscribed to alerts on APIverse. Manage alerts from your dashboard${unsubscribeUrl ? ` or <a href="${esc(unsubscribeUrl)}" style="color:#a1a1aa">unsubscribe</a>` : ''}. We count opens and clicks to keep alerts useful.</p>
+<p style="text-align:center;font-size:12px;color:#a1a1aa;margin-top:16px">${footer ? esc(footer) : `You get this because you subscribed to alerts on APIverse. Manage alerts from your dashboard${unsubscribeUrl ? ` or <a href="${esc(unsubscribeUrl)}" style="color:#a1a1aa">unsubscribe</a>` : ''}. We count opens and clicks to keep alerts useful.`}</p>
 ${pixel}</body></html>`
 }
 

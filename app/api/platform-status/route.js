@@ -13,7 +13,9 @@ async function timed(fn) {
     await fn()
     return { ok: true, ms: Date.now() - t0 }
   } catch (err) {
-    return { ok: false, ms: Date.now() - t0, error: err.message.slice(0, 120) }
+    // The page is public: log the detail, show a generic reason (no hostnames or credentials)
+    console.error('[platform-status]', err.message)
+    return { ok: false, ms: Date.now() - t0, error: /timeout|timed out/i.test(err.message) ? 'Timed out' : 'Not reachable' }
   }
 }
 

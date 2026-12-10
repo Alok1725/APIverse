@@ -1,17 +1,14 @@
 import { db } from '@/lib/db'
+import { isPublicUrl } from '@/lib/netguard'
 import { currentUser, findApi, toCard, CARD_SELECT } from '@/lib/catalog'
 
 const ALERT_TYPES = ['downtime', 'breaking_change']
 const CHANNELS = ['email', 'webhook']
 
-function validWebhook(url) {
+/** Empty, or a public https URL (resolved, so names pointing at internal addresses are refused). */
+async function validWebhook(url) {
   if (!url) return true
-  try {
-    const u = new URL(url)
-    return u.protocol === 'https:' && !/^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.)/.test(u.hostname)
-  } catch {
-    return false
-  }
+  return isPublicUrl(String(url).trim(), { httpsOnly: true })
 }
 
 const shape = (s) => ({
@@ -79,7 +76,7 @@ export async function PATCH(request) {
   const body = await request.json().catch(() => ({}))
   const api = body.apiSlug ? await findApi(body.apiSlug, { select: { id: true } }) : null
   if (!api) return Response.json({ error: 'API not found' }, { status: 404 })
-  if (!validWebhook(body.webhook)) return Response.json({ error: 'Webhook must be a public https:// URL' }, { status: 400 })
+  if (!(await validWebhook(body.webhook))) return Response.json({ error: 'Webhook must be a public https:// URL' }, { status: 400 })
 
   const data = {}
   if (Array.isArray(body.alertOn)) data.alertOn = body.alertOn.filter((a) => ALERT_TYPES.includes(a))

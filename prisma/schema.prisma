@@ -44,7 +44,31 @@ model User {
   instantOutages Boolean  @default(false) // also email right away when a followed API is confirmed down
   alertToken     String?  @unique         // secret for the one-click unsubscribe link in emails
 
+  // Account security
+  totpSecret         String?   // authenticator-app secret, encrypted (lib/secretBox.js); set during setup
+  totpEnabledAt      DateTime? // two-factor sign-in is on when set
+  totpLastStep       Int?      // last accepted 30-second step, so a code can't be used twice
+  recoveryCodes      String[]  @default([]) // SHA-256 of unused one-time recovery codes
+  sessionsValidAfter DateTime? // sessions started before this (e.g. a password reset) are signed out
+  authTokens         AuthToken[]
+
   @@index([email])
+}
+
+/// One-time links for email verification and password reset. Only a SHA-256
+/// of the token is stored, so a database leak does not expose working links.
+model AuthToken {
+  id        String   @id @default(cuid())
+  userId    String
+  type      String   // 'verify' | 'reset'
+  tokenHash String   @unique
+  data      Json?    // sign-up: the pending password hash and name, applied only when this link is used
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, type])
 }
 
 model Account {
@@ -416,6 +440,7 @@ model AlertSubscription {
   alertType String   // 'all' | 'breaking' | 'deprecation'
   timezone  String?
   token     String?  @unique // secret for the one-click unsubscribe link
+  confirmedAt DateTime? // double opt-in: nothing is sent until the owner clicks the confirmation link
   createdAt DateTime @default(now())
 
   @@unique([email, alertType])

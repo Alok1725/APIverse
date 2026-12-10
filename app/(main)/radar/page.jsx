@@ -35,9 +35,11 @@ function AlertForm() {
     if (!res.ok) return setState({ status: 'error', msg: d.error || 'Could not subscribe.' })
     setState({
       status: 'done',
-      msg: d.emailDelivery
-        ? 'Subscribed. Matching changes arrive in one email at 9:00 your time, only on days there are any.'
-        : 'Subscribed. Email delivery is not switched on yet on this server, so alerts will start once it is.',
+      msg: d.confirmed
+        ? 'You are already subscribed. Matching changes arrive in one email at 9:00 your time, only on days there are any.'
+        : d.emailDelivery === false
+          ? 'Saved. Email delivery is not switched on yet on this server, so the confirmation email will come once it is.'
+          : 'Check your inbox: click the link in the confirmation email to start Radar emails. Nothing is sent until you confirm.',
     })
     setEmail('')
   }

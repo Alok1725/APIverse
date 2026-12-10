@@ -108,6 +108,113 @@ function Activity({ items }) {
 }
 
 /** Email delivery preferences: morning summary and instant outage emails. */
+function RecoveryCodes({ codes }) {
+  const text = codes.join('\n')
+  return (
+    <div className={styles.codes}>
+      <p className="small" style={{ margin: 0 }}><b>Save these recovery codes now.</b> Each one signs you in once if you lose your phone. They won’t be shown again.</p>
+      <pre className={styles.codeList}>{text}</pre>
+      <div style={{ display: 'flex', gap: 8 }}>
+        <button type="button" className="btn btn-secondary btn-sm" onClick={() => navigator.clipboard?.writeText(text)}>Copy</button>
+        <a className="btn btn-secondary btn-sm" download="apiverse-recovery-codes.txt" href={`data:text/plain;charset=utf-8,${encodeURIComponent(`APIverse recovery codes\n\n${text}\n`)}`}>Download</a>
+      </div>
+    </div>
+  )
+}
+
+/** Two-factor sign-in: set up with an authenticator app, turn off, new recovery codes. */
+function SecuritySettings() {
+  const [state, setState] = useState(null) // { enabled, recoveryCodesLeft }
+  const [setup, setSetup] = useState(null) // { qr, secret }
+  const [codes, setCodes] = useState(null)
+  const [mode, setMode] = useState(null) // 'disable' | 'recovery'
+  const [code, setCode] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  const load = () => fetch('/api/account/2fa').then((r) => r.json()).then((d) => !d.error && setState(d)).catch(() => {})
+  useEffect(() => { load() }, [])
+
+  async function call(action, extra = {}) {
+    setBusy(true)
+    setError('')
+    try {
+      const res = await fetch('/api/account/2fa', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, ...extra }) })
+      const d = await res.json().catch(() => ({}))
+      if (!res.ok) { setError(d.error || 'Something went wrong.'); return null }
+      return d
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function submitCode(e) {
+    e.preventDefault()
+    const action = setup ? 'enable' : mode
+    const d = await call(action, { code: code.trim() })
+    if (!d) return
+    setCode('')
+    setSetup(null)
+    setMode(null)
+    if (d.recoveryCodes) setCodes(d.recoveryCodes)
+    load()
+  }
+
+  if (!state) return <div className={styles.pad}><Skeleton h={44} /></div>
+  const asking = setup || mode
+  return (
+    <div className={styles.security}>
+      <p className="small" style={{ margin: 0 }}>
+        <b>Two-factor sign-in</b> {state.enabled ? <span className="badge badge-ok">On</span> : <span className="badge">Off</span>}
+        <br />
+        {state.enabled
+          ? `Signing in also asks for a code from your authenticator app. ${state.recoveryCodesLeft} recovery code${state.recoveryCodesLeft === 1 ? '' : 's'} left.`
+          : 'Ask for a code from an authenticator app (Google Authenticator, Microsoft Authenticator, Authy, 1Password…) after your password or GitHub/Google sign-in.'}
+      </p>
+
+      {codes && <RecoveryCodes codes={codes} />}
+
+      {setup && (
+        <div className={styles.setup}>
+          {/* eslint-disable-next-line @next/next/no-img-element -- data: URL generated on the server */}
+          <img src={setup.qr} alt="QR code to add APIverse to your authenticator app" width={180} height={180} className={styles.qr} />
+          <div className="small">
+            <p style={{ marginTop: 0 }}>1. Scan the code with your authenticator app, or enter this key:</p>
+            <code className={styles.key}>{setup.secret}</code>
+            <p>2. Type the 6-digit code it shows.</p>
+          </div>
+        </div>
+      )}
+
+      {asking && (
+        <form onSubmit={submitCode} className={styles.codeForm}>
+          <input className="input" required autoFocus autoComplete="one-time-code" inputMode={setup ? 'numeric' : 'text'} maxLength={11}
+            placeholder={setup ? '123456' : 'Code or recovery code'} value={code} onChange={(e) => setCode(e.target.value)} aria-label="Code" />
+          <button className="btn btn-primary btn-sm" disabled={busy}>
+            {setup ? 'Turn on' : mode === 'disable' ? 'Turn off' : 'New codes'}
+          </button>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => { setSetup(null); setMode(null); setCode(''); setError('') }}>Cancel</button>
+        </form>
+      )}
+
+      {error && <div className="notice notice-bad small" role="alert">{error}</div>}
+
+      {!asking && (
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          {state.enabled ? (
+            <>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => { setCodes(null); setMode('recovery') }}>New recovery codes</button>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => { setCodes(null); setMode('disable') }}>Turn off</button>
+            </>
+          ) : (
+            <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={async () => { setCodes(null); const d = await call('setup'); if (d) setSetup(d) }}>Set up</button>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
 function EmailSettings() {
   const [prefs, setPrefs] = useState(null)
   const [saving, setSaving] = useState(false)
@@ -275,6 +382,11 @@ export default function DashboardPage() {
                 ))}
               </ul>
             ) : <p className={`small ${styles.pad}`}>Pipelines you save in Compose show up here.</p>}
+          </section>
+
+          <section className="card">
+            <div className="card-header"><span className="card-title">Account security</span><Link href="/forgot-password" className="small link">Change password</Link></div>
+            <SecuritySettings />
           </section>
 
           <section className="card">

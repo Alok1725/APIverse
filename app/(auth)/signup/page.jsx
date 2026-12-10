@@ -2,34 +2,25 @@
 
 import { Suspense, useState } from 'react'
 import Link from 'next/link'
-import { signIn } from 'next-auth/react'
-import { useRouter, useSearchParams } from 'next/navigation'
-import { Icon } from '@/components/ui'
+import { useSearchParams } from 'next/navigation'
 import OAuthButtons from '../OAuthButtons'
+import PasswordField, { passwordOk } from '../PasswordField'
 import styles from '../auth.module.css'
 
-const RULES = [
-  ['8+ characters', (p) => p.length >= 8],
-  ['a letter', (p) => /[a-z]/i.test(p)],
-  ['a number', (p) => /\d/.test(p)],
-]
-
 function SignUpForm() {
-  const router = useRouter()
   const params = useSearchParams()
   const raw = params.get('callbackUrl')
   const callbackUrl = raw && raw.startsWith('/') && !raw.startsWith('//') ? raw : '/dashboard'
   const [form, setForm] = useState({ name: '', email: '', password: '' })
-  const [show, setShow] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
+  const [sentTo, setSentTo] = useState('')
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value })
-  const passwordOk = RULES.every(([, test]) => test(form.password))
 
   async function submit(e) {
     e.preventDefault()
     setError('')
-    if (!passwordOk) return setError('Use at least 8 characters with a letter and a number.')
+    if (!passwordOk(form.password)) return setError('Use at least 8 characters with a letter and a number.')
     setLoading(true)
     try {
       const reg = await fetch('/api/auth/register', {
@@ -38,22 +29,26 @@ function SignUpForm() {
         body: JSON.stringify(form),
       })
       const data = await reg.json().catch(() => ({}))
-      if (!reg.ok) {
-        setError(reg.status === 409 ? 'An account with this email already exists. Sign in instead.' : data.error || 'Could not create the account.')
-        return
-      }
-      const res = await signIn('credentials', { email: form.email, password: form.password, redirect: false })
-      if (res?.error) {
-        router.push('/signin')
-      } else {
-        router.push(callbackUrl)
-        router.refresh()
-      }
+      if (!reg.ok) return setError(data.error || 'Could not create the account.')
+      setSentTo(form.email.trim())
     } catch {
       setError('Something went wrong. Please try again.')
     } finally {
       setLoading(false)
     }
+  }
+
+  if (sentTo) {
+    return (
+      <div className={styles.card}>
+        <h1 className={styles.title}>Check your inbox</h1>
+        <p className={styles.sub}>
+          We sent a link to <b>{sentTo}</b>. Click it to confirm your email, then sign in with your password. The link works for 24 hours.
+        </p>
+        <p className="small muted">No email after a few minutes? Check spam, or sign in and use “Send the link again”.</p>
+        <Link href="/signin" className="btn btn-primary" style={{ marginTop: 16 }}>Go to sign in</Link>
+      </div>
+    )
   }
 
   return (
@@ -63,11 +58,7 @@ function SignUpForm() {
 
       <OAuthButtons callbackUrl={callbackUrl} />
 
-      {error && (
-        <div className={`notice notice-bad ${styles.error}`} role="alert">
-          {error} {error.includes('already exists') && <Link href="/signin" className="link">Sign in</Link>}
-        </div>
-      )}
+      {error && <div className={`notice notice-bad ${styles.error}`} role="alert">{error}</div>}
 
       <form className={styles.form} onSubmit={submit}>
         <div className="field">
@@ -76,25 +67,9 @@ function SignUpForm() {
         </div>
         <div className="field">
           <label className="label" htmlFor="email">Email</label>
-          <input id="email" type="email" className="input" autoComplete="email" required value={form.email} onChange={set('email')} />
+          <input id="email" type="email" className="input" autoComplete="email" required maxLength={254} value={form.email} onChange={set('email')} />
         </div>
-        <div className="field">
-          <label className="label" htmlFor="password">Password</label>
-          <div className={styles.pwWrap}>
-            <input id="password" type={show ? 'text' : 'password'} className="input" autoComplete="new-password" required value={form.password} onChange={set('password')} aria-describedby="pw-rules" />
-            <button type="button" className={styles.reveal} onClick={() => setShow(!show)} aria-pressed={show}>{show ? 'Hide' : 'Show'}</button>
-          </div>
-          <div className={styles.rules} id="pw-rules">
-            {RULES.map(([label, test]) => {
-              const met = test(form.password)
-              return (
-                <span key={label} className={met ? styles.met : ''}>
-                  <Icon name={met ? 'check' : 'x'} size={12} /> {label}
-                </span>
-              )
-            })}
-          </div>
-        </div>
+        <PasswordField value={form.password} onChange={(password) => setForm({ ...form, password })} />
         <button className="btn btn-primary" disabled={loading}>{loading ? 'Creating account…' : 'Create account'}</button>
       </form>
 

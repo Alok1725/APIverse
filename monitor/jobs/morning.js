@@ -69,7 +69,7 @@ export async function morningJob({ force = process.argv.includes('--force'), dry
   })
   const changeLine = (c) => `${c.isBreaking ? 'Breaking' : 'Deprecation'} · ${c.api.name} ${c.version || ''}: ${(c.aiSummary || c.description).slice(0, 200)}`
   const radar = new Map() // email → { types, tz, rows }
-  for (const r of await db.alertSubscription.findMany()) {
+  for (const r of await db.alertSubscription.findMany({ where: { confirmedAt: { not: null } } })) { // double opt-in
     const e = radar.get(r.email) ?? { types: new Set(), tz: r.timezone, rows: [] }
     e.types.add(r.alertType)
     e.rows.push(r)
