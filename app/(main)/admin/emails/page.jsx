@@ -29,7 +29,7 @@ export default async function EmailActivityPage() {
   const [total, sent, failed, opened, clicked, recent] = await Promise.all([
     db.alertDelivery.count({ where }),
     db.alertDelivery.count({ where: { ...where, ok: true } }),
-    db.alertDelivery.count({ where: { ...where, ok: false, NOT: { error: 'sending' } } }),
+    db.alertDelivery.count({ where: { ...where, ok: false, NOT: { error: { startsWith: 'sending' } } } }),
     db.alertDelivery.count({ where: { ...where, ok: true, openedAt: { not: null } } }),
     db.alertDelivery.count({ where: { ...where, ok: true, clickedAt: { not: null } } }),
     db.alertDelivery.findMany({ where: { channel: 'email' }, orderBy: { createdAt: 'desc' }, take: 100 }),
@@ -68,7 +68,8 @@ export default async function EmailActivityPage() {
               </thead>
               <tbody>
                 {recent.map((d) => {
-                  const status = d.ok ? 'Sent' : d.error === 'sending' ? 'Sending' : 'Failed'
+                  // "sending <time>" while in flight; a failed send is retried for 3 hours (monitor/lib/deliver.js)
+                  const status = d.ok ? 'Sent' : d.error?.startsWith('sending') ? 'Sending' : 'Failed'
                   return (
                     <tr key={d.id}>
                       <td className="small" title={formatDate(d.createdAt)} style={{ whiteSpace: 'nowrap' }}>{timeAgo(d.createdAt)}</td>

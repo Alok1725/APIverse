@@ -14,7 +14,7 @@
  */
 import { db } from '../lib/util.js'
 import { sendEmail, sendWebhook, emailHtml, appUrl } from '../lib/notify.js'
-import { deliver, newToken } from '../lib/deliver.js'
+import { deliver, newToken, retryable, DELIVERED_OR_SENDING } from '../lib/deliver.js'
 
 const WINDOW_MS = 24 * 3600 * 1000
 const CONFIRM_MIN = Number(process.env.ALERT_CONFIRM_MINUTES || 10)
@@ -51,8 +51,9 @@ async function overLimit(email, apiId) {
   const since = new Date(Date.now() - COOLDOWN_H * 3600 * 1000)
   const recentIncidents = await db.incident.findMany({ where: { apiId, startedAt: { gte: new Date(Date.now() - WINDOW_MS - COOLDOWN_H * 3600 * 1000) } }, select: { id: true } })
   const [sameApi, today] = await Promise.all([
-    db.alertDelivery.count({ where: { channel: 'email', target: email, kind: 'incident_open', createdAt: { gte: since }, refId: { in: recentIncidents.map((i) => i.id) } } }),
-    db.alertDelivery.count({ where: { channel: 'email', target: email, kind: { in: ['incident_open', 'incident_resolved'] }, createdAt: { gte: new Date(Date.now() - WINDOW_MS) } } }),
+    // Only emails that went out (or are going out) count: a failed one never reached the person
+    db.alertDelivery.count({ where: { channel: 'email', target: email, kind: 'incident_open', createdAt: { gte: since }, refId: { in: recentIncidents.map((i) => i.id) }, ...DELIVERED_OR_SENDING } }),
+    db.alertDelivery.count({ where: { channel: 'email', target: email, kind: { in: ['incident_open', 'incident_resolved'] }, createdAt: { gte: new Date(Date.now() - WINDOW_MS) }, ...DELIVERED_OR_SENDING } }),
   ])
   return sameApi > 0 || today >= USER_DAILY_MAX
 }
@@ -88,7 +89,8 @@ export async function alertsJob() {
       }
       const user = sub.user
       if (!down || !user?.email || !user.instantOutages || !sub.channels.includes('email') || inc.resolvedAt) continue
-      if (await db.alertDelivery.findUnique({ where: { kind_refId_channel_target: { kind: 'incident_open', refId: inc.id, channel: 'email', target: user.email } } })) continue
+      const prior = await db.alertDelivery.findUnique({ where: { kind_refId_channel_target: { kind: 'incident_open', refId: inc.id, channel: 'email', target: user.email } } })
+      if (prior && !retryable(prior)) continue // sent already (a failed send is retried for a while)
       if (await overLimit(user.email, inc.apiId)) { stats.cooledDown++; continue }
       const unsubscribeUrl = await unsubscribeUrlForUser(user)
       await deliver(stats, {
