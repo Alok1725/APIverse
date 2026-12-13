@@ -14,7 +14,10 @@
     "db:generate": "prisma generate",
     "db:local": "node scripts/local-db.mjs",
     "monitor": "node --env-file-if-exists=.env --env-file-if-exists=.env.local monitor/server.js",
-    "monitor:run": "node --env-file-if-exists=.env --env-file-if-exists=.env.local monitor/cli.js"
+    "monitor:run": "node --env-file-if-exists=.env --env-file-if-exists=.env.local monitor/cli.js",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:coverage": "vitest run --coverage"
   },
   "prisma": {
     "seed": "node prisma/seed.js"
@@ -47,14 +50,16 @@
     "@electric-sql/pglite": "^0.6.3",
     "@electric-sql/pglite-socket": "^0.3.3",
     "@tailwindcss/postcss": "^4",
-    "@types/node": "^20",
+    "@types/node": "^24.19.5",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "@vitest/coverage-v8": "^5.1.2",
     "eslint": "^9",
     "eslint-config-next": "^16.5.1",
     "puppeteer": "^25.0.4",
     "tailwindcss": "^4",
-    "typescript": "^5"
+    "typescript": "^5",
+    "vitest": "^5.1.2"
   },
   "overrides": {
     "nodemailer": "$nodemailer"

@@ -5,7 +5,7 @@ import { PrismaClient } from '@prisma/client'
  * Prisma's default (2 × CPUs + 1) would queue their writes, and each write
  * crosses the ocean (GitHub's US runners → Supabase in Mumbai).
  */
-function monitorDbUrl() {
+export function monitorDbUrl() {
   try {
     const url = new URL(process.env.DATABASE_URL)
     if (!url.searchParams.has('connection_limit')) url.searchParams.set('connection_limit', String(Number(process.env.MONITOR_CONCURRENCY || 16)))
