@@ -7,7 +7,7 @@
  * free tier (needs a verified domain to reach anyone but the account owner).
  */
 
-import { isPublicUrl } from '../../lib/netguard.js'
+import { resolvePublic, requestPinned } from '../../lib/netguard.js'
 import nodemailer from 'nodemailer'
 
 const PRIVATE_HOST = /^(localhost|127\.|10\.|0\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|192\.168\.|\[?::1\]?$|\[?f[cd])/i
@@ -95,16 +95,20 @@ export async function sendWebhook(url, { title, text, link, event }) {
   else if (/(^|\.)discord(app)?\.com$/.test(host)) body = { content: line.replace(/\*/g, '**') }
   else body = { source: 'apiverse', title, text, link, event }
 
-  // Re-checked at send time: DNS can change after the URL was saved
-  if (!(await isPublicUrl(url, { httpsOnly: true }))) throw new Error('webhook URL is not a public https address')
-  const res = await fetch(url, {
+  // Re-checked at send time (DNS can change after the URL was saved), and the
+  // request goes to exactly the address checked. Redirects are not followed:
+  // one could point inside the network.
+  const u = new URL(url)
+  const target = u.username || u.password ? null : await resolvePublic(u.hostname)
+  if (!target) throw new Error('webhook URL is not a public https address')
+  const res = await requestPinned(url, target, {
     method: 'POST',
-    redirect: 'manual', // a redirect could point inside the network
-    signal: AbortSignal.timeout(10_000),
+    timeoutMs: 10_000,
+    maxBytes: 64 * 1024,
     headers: { 'content-type': 'application/json', 'user-agent': 'APIverse-Monitor/1.0' },
     body: JSON.stringify(body),
   })
-  if (!res.ok) throw new Error(`webhook HTTP ${res.status}`)
+  if (res.status < 200 || res.status > 299) throw new Error(`webhook HTTP ${res.status}`)
 }
 
 export function appUrl(path = '') {

@@ -5,7 +5,7 @@
 
 import { auth as getSession } from '@/auth'
 import { dailyLimit, clientKey } from '@/lib/rateLimit'
-import { isPublicHost } from '@/lib/netguard'
+import { resolvePublic, requestPinned } from '@/lib/netguard'
 
 const DAILY = Number(process.env.PLAYGROUND_DAILY_LIMIT || 200)
 
@@ -43,12 +43,10 @@ export async function POST(request) {
     return Response.json({ error: 'Only http/https URLs are allowed' }, { status: 400 })
   }
 
-  try {
-    if (!(await isPublicHost(parsed.hostname))) {
-      return Response.json({ error: 'Requests to private or internal addresses are not allowed' }, { status: 403 })
-    }
-  } catch {
-    return Response.json({ error: `Could not resolve host ${parsed.hostname}` }, { status: 400 })
+  // Resolved and checked once; the request then connects to exactly this address (no DNS rebinding)
+  const target = await resolvePublic(parsed.hostname)
+  if (!target) {
+    return Response.json({ error: 'Requests to private or internal addresses are not allowed' }, { status: 403 })
   }
 
   // Build headers
@@ -72,45 +70,21 @@ export async function POST(request) {
   }
 
   const startTime = Date.now()
-  const controller = new AbortController()
-  const timeoutId = setTimeout(() => controller.abort(), TIMEOUT_MS)
+  const verb = String(method).toUpperCase()
+  let outBody
+  if (reqBody && !['GET', 'HEAD'].includes(verb)) {
+    outBody = typeof reqBody === 'string' ? reqBody : JSON.stringify(reqBody)
+    if (!Object.keys(outHeaders).some((k) => k.toLowerCase() === 'content-type')) {
+      outHeaders['Content-Type'] = typeof reqBody === 'string' ? 'text/plain;charset=UTF-8' : 'application/json'
+    }
+  }
 
   try {
-    const fetchOptions = {
-      method: method.toUpperCase(),
-      headers: outHeaders,
-      signal: controller.signal,
-      redirect: 'manual',
-    }
-
-    if (reqBody && !['GET', 'HEAD'].includes(method.toUpperCase())) {
-      fetchOptions.body = typeof reqBody === 'string' ? reqBody : JSON.stringify(reqBody)
-    }
-
-    const res = await fetch(url, fetchOptions)
-    clearTimeout(timeoutId)
-
+    // Redirects are not followed: a Location header is returned to the user instead
+    const res = await requestPinned(url, target, { method: verb, headers: outHeaders, body: outBody, timeoutMs: TIMEOUT_MS, maxBytes: MAX_RESPONSE_BYTES })
     const elapsed = Date.now() - startTime
-
-    // Read body with size cap
-    const reader = res.body?.getReader()
-    let totalBytes = 0
-    const chunks = []
-
-    if (reader) {
-      while (true) {
-        const { done, value } = await reader.read()
-        if (done) break
-        totalBytes += value.length
-        if (totalBytes > MAX_RESPONSE_BYTES) {
-          chunks.push(value.slice(0, MAX_RESPONSE_BYTES - (totalBytes - value.length)))
-          break
-        }
-        chunks.push(value)
-      }
-    }
-
-    const raw = Buffer.concat(chunks.map((c) => Buffer.from(c))).toString('utf-8')
+    const totalBytes = res.totalBytes
+    const raw = res.body.toString('utf-8')
     const sizeLabel = totalBytes < 1024
       ? `${totalBytes} B`
       : `${(totalBytes / 1024).toFixed(1)} KB`
@@ -123,9 +97,9 @@ export async function POST(request) {
       'cache-control', 'server', 'x-powered-by', 'x-api-version', 'location',
       'x-correlation-id', 'cf-ray', 'date', 'vary',
     ]
-    for (const [k, v] of res.headers.entries()) {
+    for (const [k, v] of Object.entries(res.headers)) {
       if (SAFE_RESP_HEADERS.includes(k.toLowerCase())) {
-        respHeaders[k] = v
+        respHeaders[k] = Array.isArray(v) ? v.join(', ') : v
       }
     }
 
@@ -147,7 +121,6 @@ export async function POST(request) {
       remaining: quota.remaining,
     })
   } catch (err) {
-    clearTimeout(timeoutId)
     const elapsed = Date.now() - startTime
 
     if (err.name === 'AbortError') {
