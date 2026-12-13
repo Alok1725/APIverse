@@ -49,7 +49,8 @@ export function classifyRelease(entry, older = []) {
   if (majorBump || BREAKING_RE.test(text) || BREAKING_CAPS_RE.test(text)) return { severity: 'BREAKING', isBreaking: true }
   if (DEPRECATION_RE.test(text)) return { severity: 'MAJOR', isBreaking: false }
   if (v && prev && v.major === prev.major && v.minor === prev.minor && v.patch > prev.patch) return { severity: 'PATCH', isBreaking: false }
-  if (v && v.patch > 0 && v.minor === 0 && !prev) return { severity: 'PATCH', isBreaking: false }
+  // No earlier release to compare with: x.y.z with z > 0 is a patch by semver
+  if (v && v.patch > 0 && !prev) return { severity: 'PATCH', isBreaking: false }
   return { severity: 'MINOR', isBreaking: false }
 }
 

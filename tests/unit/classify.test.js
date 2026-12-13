@@ -55,9 +55,15 @@ describe('classifyRelease: severity rules', () => {
     expect(sev('@clerk/nextjs@6.1.1', '', ['@clerk/backend@2.0.0', ...older])).toBe('PATCH')
   })
 
-  it.fails('BUG (low): a first-seen x.y.z release with z > 0 is a PATCH', () => {
+  it('a first-seen x.y.z release with z > 0 is a PATCH', () => {
     expect(sev('v1.0.1', '')).toBe('PATCH')
     expect(sev('v1.2.1', '')).toBe('PATCH')
+  })
+
+  it('a first-seen x.y.0 release stays MINOR, and markers still win', () => {
+    expect(sev('v1.2.0', '')).toBe('MINOR')
+    expect(sev('v1.2.1', 'Deprecated the old client')).toBe('MAJOR')
+    expect(sev('v1.2.1', 'BREAKING CHANGE: renamed foo')).toBe('BREAKING')
   })
 })
 

@@ -78,8 +78,21 @@ describe('buildCode: the script users download from Compose', () => {
     expect(code).toContain('key: process.env._1INCH_API_KEY,')
   })
 
-  it.fails('BUG (low): keeps AI-written step text inside its comment', () => {
-    const code = buildCode('Pipeline', [step({ action: 'Create charge\nprocess.exit(1)' })])
-    expect(code.split('\n').some((line) => line.trim().startsWith('process.exit'))).toBe(false)
+  it('keeps step text and the pipeline name inside their comments', () => {
+    // \u2028 and \u2029 end a line in JavaScript too, so a // comment stops there
+    for (const breaker of ['\n', '\r\n', '\r', '\u2028', '\u2029']) {
+      const code = buildCode(`Pipe${breaker}process.exit(2)`, [
+        step({ action: `Create charge${breaker}process.exit(1)`, api: `Stripe${breaker}process.exit(3)`, docsUrl: `https://x.test${breaker}process.exit(4)` }),
+      ])
+      expect(code.split(/\r\n|[\n\r\u2028\u2029]/).some((line) => line.trim().startsWith('process.exit'))).toBe(false)
+      expect(compiles(code)).toBe(true)
+    }
+  })
+
+  it('only writes a known HTTP method into the script', () => {
+    const code = buildCode('Pipeline', [step({ method: "POST', evil: '1" })])
+    expect(code).toContain("method: 'POST',")
+    expect(code).not.toContain('evil')
+    expect(buildCode('Pipeline', [step({ method: 'patch' })])).toContain("method: 'PATCH',")
   })
 })

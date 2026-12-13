@@ -78,9 +78,16 @@ describe('netguard: SSRF guard for the playground proxy', () => {
     expect(await isPublicHost('empty.example')).toBe(false)
   })
 
-  // NAT64 (64:ff9b::/96) embeds an IPv4 address; on a NAT64 network
-  // 64:ff9b::7f00:1 reaches 127.0.0.1. Hardening, not reachable on Render today.
-  it.fails('BUG (low): blocks NAT64 addresses that embed a private IPv4 address', async () => {
+  // NAT64 (64:ff9b::/96, and 64:ff9b:1::/48 for local use) embeds an IPv4
+  // address; on a NAT64 network 64:ff9b::7f00:1 reaches 127.0.0.1.
+  it('blocks NAT64 addresses that embed an IPv4 address', async () => {
     expect(await isPublicUrl('http://[64:ff9b::7f00:1]/')).toBe(false)
+    expect(await isPublicUrl('http://[64:ff9b::a9fe:a9fe]/')).toBe(false)
+    expect(await isPublicUrl('http://[64:ff9b:1::a00:1]/')).toBe(false)
+  })
+
+  it('still allows ordinary public IPv6 addresses', async () => {
+    expect(await isPublicUrl('https://[2606:4700:4700::1111]/')).toBe(true)
+    expect(await isPublicUrl('https://[2001:4860:4860::8888]/')).toBe(true)
   })
 })
