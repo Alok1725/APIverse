@@ -1,5 +1,7 @@
 # APIverse
 
+[![CI](https://github.com/Alok1725/APIverse/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Alok1725/APIverse/actions/workflows/ci.yml)
+
 A catalog of public APIs with live health and release tracking. APIverse checks every API on a schedule, reads its official status page and SDK releases, and alerts you when something you depend on goes down or ships a breaking change.
 
 - **Discover**: 4,000+ APIs (a hand-picked core plus imports from APIs.guru and public-apis), most popular first, about 490 of them health-checked, paged, with name suggestions while you type and search in plain words (AI-ranked, keyword fallback).
