@@ -61,8 +61,12 @@ export function classifyRelease(entry, older = []) {
 
   // A new major line: X.0.0, and higher than anything released before it
   const majorBump = v && maxOlderMajor != null && v.major > maxOlderMajor && v.minor === 0 && v.patch === 0
+  // No earlier release of it to compare with (the oldest entry in a feed): X.0.0 from 2 up
+  // starts a new major line, so an older one existed and semver says this one breaks it.
+  // 1.0.0 stays out: it can be a project's first release.
+  const firstSeenMajor = v && !olderVersions.length && v.major >= 2 && v.minor === 0 && v.patch === 0
 
-  if (majorBump || BREAKING_RE.test(breakingText) || BREAKING_CAPS_RE.test(breakingText) || BREAKING_LABEL_RE.test(breakingText)) return { severity: 'BREAKING', isBreaking: true }
+  if (majorBump || firstSeenMajor || BREAKING_RE.test(breakingText) || BREAKING_CAPS_RE.test(breakingText) || BREAKING_LABEL_RE.test(breakingText)) return { severity: 'BREAKING', isBreaking: true }
   if (DEPRECATION_RE.test(deprecationText)) return { severity: 'MAJOR', isBreaking: false }
   if (v && prev && v.major === prev.major && v.minor === prev.minor && v.patch > prev.patch) return { severity: 'PATCH', isBreaking: false }
   // No earlier release to compare with: x.y.z with z > 0 is a patch by semver

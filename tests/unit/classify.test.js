@@ -109,6 +109,25 @@ describe('classifyRelease: severity rules', () => {
     expect(sev('v1.2.1', 'Deprecated the old client')).toBe('MAJOR')
     expect(sev('v1.2.1', 'BREAKING CHANGE: renamed foo')).toBe('BREAKING')
   })
+
+  // Plaid 45.0.0 was the oldest release in its feed, so there was nothing to compare it with
+  it('a first-seen X.0.0 from 2 up is BREAKING', () => {
+    expect(sev('45.0.0', '')).toBe('BREAKING')
+    expect(sev('v2.0.0', '')).toBe('BREAKING')
+    expect(sev('Meta Business SDK v26.0.0', 'The Meta Business SDK v26 release will be published shortly after Graph API v26.')).toBe('BREAKING')
+  })
+
+  it('a first-seen 1.0.0 is not: it can be the first release', () => {
+    expect(sev('v1.0.0', '')).toBe('MINOR')
+    expect(sev('v0.0.0', '')).toBe('MINOR')
+  })
+
+  it('a first-seen X.0.0 compares only with its own package in a monorepo feed', () => {
+    // Older releases of another package don't count as history for this one
+    expect(sev('@scope/new-pkg@3.0.0', '', ['@scope/other@5.2.1'])).toBe('BREAKING')
+    // An older release of the same package that is higher is not a new major line
+    expect(sev('v3.0.0', '', ['v4.1.0'])).toBe('MINOR')
+  })
 })
 
 describe('extractiveSummary', () => {
