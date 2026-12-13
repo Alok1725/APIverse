@@ -19,7 +19,8 @@
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "test:unit": "vitest run --project unit",
-    "test:integration": "vitest run --project integration"
+    "test:integration": "vitest run --project integration",
+    "test:e2e": "playwright test"
   },
   "prisma": {
     "seed": "node prisma/seed.js"
@@ -51,6 +52,7 @@
   "devDependencies": {
     "@electric-sql/pglite": "^0.6.3",
     "@electric-sql/pglite-socket": "^0.3.3",
+    "@playwright/test": "^1.66.0",
     "@tailwindcss/postcss": "^4",
     "@types/node": "^24.19.5",
     "@types/react": "^19",

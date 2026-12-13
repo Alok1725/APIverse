@@ -26,6 +26,8 @@ const SECURITY_HEADERS = [
 ]
 
 const nextConfig = {
+  // The browser tests build into their own folder, so they never replace a normal build
+  distDir: process.env.NEXT_DIST_DIR || '.next',
   poweredByHeader: false,
   async headers() {
     return [{ source: '/:path*', headers: SECURITY_HEADERS }]

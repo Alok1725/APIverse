@@ -9,13 +9,18 @@
 
 import { resolvePublic, requestPinned } from '../../lib/netguard.js'
 import nodemailer from 'nodemailer'
+import { appendFile } from 'node:fs/promises'
 
 const PRIVATE_HOST = /^(localhost|127\.|10\.|0\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|192\.168\.|\[?::1\]?$|\[?f[cd])/i
 
 const gmailEnabled = () => !!(process.env.GMAIL_USER && process.env.GMAIL_APP_PASSWORD)
 
+// Browser tests only: with no real provider configured, EMAIL_OUTBOX_FILE
+// collects mail as JSON lines instead of sending it. A real provider always wins.
+const outboxFile = () => (!gmailEnabled() && !process.env.RESEND_API_KEY && process.env.EMAIL_OUTBOX_FILE) || null
+
 export function emailEnabled() {
-  return gmailEnabled() || !!process.env.RESEND_API_KEY
+  return gmailEnabled() || !!process.env.RESEND_API_KEY || !!outboxFile()
 }
 
 let transport
@@ -44,6 +49,10 @@ export async function sendEmail({ to, subject, text, html, unsubscribeUrl }) {
   const headers = unsubscribeUrl
     ? { 'List-Unsubscribe': `<${unsubscribeUrl}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' }
     : undefined
+  if (outboxFile()) {
+    await appendFile(outboxFile(), JSON.stringify({ to, subject, text, at: new Date().toISOString() }) + '\n')
+    return
+  }
   if (gmailEnabled()) {
     // Gmail always sends as the signed-in account, so only the display name is ours
     await gmail().sendMail({

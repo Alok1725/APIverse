@@ -10,6 +10,13 @@
 
 # ---- Next.js ----
 /.next/
+/.next-e2e/
+
+# ---- Browser tests (npm run test:e2e) ----
+/.e2e/
+/test-results/
+/playwright-report/
+/blob-report/
 /out/
 /build
 next-env.d.ts
