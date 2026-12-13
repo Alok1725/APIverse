@@ -8,9 +8,13 @@
 import { parseVersion } from './feeds.js'
 
 // Explicit breaking-change markers used by release tooling (conventional
-// commits, changesets, release-please) and by humans.
-const BREAKING_RE = /\bbreaking[\s_-]?changes?\b|\bBREAKING\b|\[breaking\]|⚠️?\s*breaking/i
-const NEGATED_BREAKING_RE = /\b(no|without|non|not)[\s-]+(any\s+)?breaking(\s+changes?)?\b/gi
+// commits, changesets, release-please) and by humans: "breaking change(s)",
+// "[breaking]", a "## Breaking" heading, a "Breaking:" label or a warning sign.
+// The bare word is not enough ("fix layout breaking on Safari").
+const BREAKING_RE = /\bbreaking[\s_-]?changes?\b|\[breaking\]|^\s*#+\s*breaking\b|^\W*breaking\s*:|⚠️?\s*breaking/im
+// Upper-case BREAKING on its own is a marker ("BREAKING: tokens expire"), so this one is case-sensitive.
+const BREAKING_CAPS_RE = /\bBREAKING\b/
+const NEGATED_BREAKING_RE = /\b(no|without|non|not|isn['’]t|aren['’]t)[\s-]+(a\s+|any\s+)?breaking(\s+changes?)?\b/gi
 const DEPRECATION_RE = /\bdeprecat(e|ed|es|ion|ions)\b|\bsunset(ting)?\b|\bend[- ]of[- ]life\b/i
 const NEGATED_DEPRECATION_RE = /\b(no|without)\s+(any\s+)?deprecations?\b/gi
 
@@ -42,7 +46,7 @@ export function classifyRelease(entry, older = []) {
   // A new major line: X.0.0, and higher than anything released before it
   const majorBump = v && maxOlderMajor != null && v.major > maxOlderMajor && v.minor === 0 && v.patch === 0
 
-  if (majorBump || BREAKING_RE.test(text)) return { severity: 'BREAKING', isBreaking: true }
+  if (majorBump || BREAKING_RE.test(text) || BREAKING_CAPS_RE.test(text)) return { severity: 'BREAKING', isBreaking: true }
   if (DEPRECATION_RE.test(text)) return { severity: 'MAJOR', isBreaking: false }
   if (v && prev && v.major === prev.major && v.minor === prev.minor && v.patch > prev.patch) return { severity: 'PATCH', isBreaking: false }
   if (v && v.patch > 0 && v.minor === 0 && !prev) return { severity: 'PATCH', isBreaking: false }

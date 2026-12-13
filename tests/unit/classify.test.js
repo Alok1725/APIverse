@@ -12,6 +12,10 @@ describe('classifyRelease: severity rules', () => {
     expect(sev('v1.4.0', 'BREAKING CHANGE: removed the v1 endpoints', ['v1.3.0'])).toBe('BREAKING')
     expect(sev('v1.4.0', '### Breaking changes\n- renamed foo', ['v1.3.0'])).toBe('BREAKING')
     expect(sev('v1.4.0', '[breaking] dropped Node 16', ['v1.3.0'])).toBe('BREAKING')
+    expect(sev('v1.4.0', 'feat!: new auth\n\nBREAKING: tokens expire after 1 h', ['v1.3.0'])).toBe('BREAKING')
+    expect(sev('v1.4.0', '## Breaking\n- renamed foo', ['v1.3.0'])).toBe('BREAKING')
+    expect(sev('v1.4.0', 'Breaking: the client now needs Node 20', ['v1.3.0'])).toBe('BREAKING')
+    expect(sev('v1.4.0', '⚠️ Breaking: dropped the v1 client', ['v1.3.0'])).toBe('BREAKING')
   })
 
   it('ignores negated breaking changes', () => {
@@ -20,12 +24,15 @@ describe('classifyRelease: severity rules', () => {
     expect(sev('v1.4.0', 'A non-breaking change to retries.', ['v1.3.0'])).toBe('MINOR')
   })
 
-  it.fails('BUG: ignores "not a breaking change"', () => {
+  it('ignores "not a breaking change" and "isn\'t a breaking change"', () => {
     expect(sev('v1.4.0', 'This is not a breaking change.', ['v1.3.0'])).toBe('MINOR')
+    expect(sev('v1.4.0', 'This isn’t a breaking change.', ['v1.3.0'])).toBe('MINOR')
+    expect(sev('v1.4.0', "It's NOT A BREAKING CHANGE.", ['v1.3.0'])).toBe('MINOR')
   })
 
-  it.fails('BUG: does not treat the everyday word "breaking" as a breaking change', () => {
+  it('does not treat the everyday word "breaking" as a breaking change', () => {
     expect(sev('v1.2.4', 'Fix layout breaking on Safari', ['v1.2.3'])).toBe('PATCH')
+    expect(sev('v1.2.4', 'Stop breaking long URLs across lines', ['v1.2.3'])).toBe('PATCH')
   })
 
   it('deprecations are MAJOR, negated deprecations are not', () => {

@@ -26,10 +26,11 @@ describe('envVarFor', () => {
   })
 
   // 18 catalog slugs start with a digit (1inch, 0x, 1forge, …)
-  it.fails('BUG: always gives a valid JavaScript identifier, even for slugs starting with a digit', () => {
+  it('always gives a valid JavaScript and shell name, even for slugs starting with a digit', () => {
     for (const slug of ['1inch', '0x', '1forge-finance-apis', '12happy']) {
       expect(envVarFor(slug)).toMatch(/^[A-Z_][A-Z0-9_]*$/)
     }
+    expect(envVarFor('1inch')).toBe('_1INCH_API_KEY')
   })
 })
 
@@ -71,8 +72,10 @@ describe('buildCode: the script users download from Compose', () => {
     expect(code).not.toContain('body: { ...input')
   })
 
-  it.fails('BUG: still compiles when a step uses an API whose slug starts with a digit', () => {
-    expect(compiles(buildCode('Swap', [step({ slug: '1inch', api: '1inch' })]))).toBe(true)
+  it('still compiles when a step uses an API whose slug starts with a digit', () => {
+    const code = buildCode('Swap', [step({ slug: '1inch', api: '1inch' })])
+    expect(compiles(code)).toBe(true)
+    expect(code).toContain('key: process.env._1INCH_API_KEY,')
   })
 
   it.fails('BUG (low): keeps AI-written step text inside its comment', () => {
