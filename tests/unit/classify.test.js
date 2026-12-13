@@ -18,6 +18,50 @@ describe('classifyRelease: severity rules', () => {
     expect(sev('v1.4.0', '⚠️ Breaking: dropped the v1 client', ['v1.3.0'])).toBe('BREAKING')
   })
 
+  // Wording from real releases that were missed (MaxMind 7.0.0, Mistral TypeScript SDK 3.0.0)
+  it('bold "**Breaking**" labels and "(Breaking ⚠️)" are BREAKING', () => {
+    expect(sev('v1.4.0', '* **Breaking** Dropped support for Node.js 18 and 20.', ['v1.3.0'])).toBe('BREAKING')
+    expect(sev('v1.4.0', '* `mistral.beta.connectors.deleteUserCredentials()`: **Removed** (Breaking ⚠️)', ['v1.3.0'])).toBe('BREAKING')
+    expect(sev('v1.4.0', '- `request.page` **Removed** (Breaking ⚠)', ['v1.3.0'])).toBe('BREAKING')
+    expect(sev('v1.4.0', '- Renamed `client.list` (breaking)', ['v1.3.0'])).toBe('BREAKING')
+    expect(sev('v1.4.0', '__Breaking__ the default timeout is now 10 s', ['v1.3.0'])).toBe('BREAKING')
+  })
+
+  // Wording from real releases that were wrongly flagged (Anthropic SDK 1.20.0, Sentry 11.22.0)
+  it('ignores mentions that are not a breaking change in this release', () => {
+    expect(sev('v1.20.0', '* **internal:** support per-branch baselines in breaking change detection', ['v1.19.0'])).toBe('MINOR')
+    expect(sev('v1.4.0', 'This release ships the new `@sentry/mcp` package. It is in beta, so it may receive breaking changes in minor releases until it is stable.', ['v1.3.0'])).toBe('MINOR')
+    expect(sev('v1.4.0', '- chore(ci): run the breaking changes check on every PR', ['v1.3.0'])).toBe('MINOR')
+    expect(sev('v1.4.0', '* docs: explain how we label BREAKING CHANGES', ['v1.3.0'])).toBe('MINOR')
+    expect(sev('v1.4.0', 'Added a breaking-change linter to the release workflow', ['v1.3.0'])).toBe('MINOR')
+  })
+
+  it('still finds a real break next to such mentions', () => {
+    expect(sev('v1.4.0', '* **internal:** update the breaking change detection\n* **api:** BREAKING CHANGE: removed `/v1/jobs`', ['v1.3.0'])).toBe('BREAKING')
+    expect(sev('v1.4.0', 'This is a breaking change in the beta `@sentry/mcp` package: `errorHints` are now required.', ['v1.3.0'])).toBe('BREAKING')
+    expect(sev('v1.4.0', 'BREAKING CHANGES: this minor version includes breaking changes (A/B Testing V3 API).', ['v1.3.0'])).toBe('BREAKING')
+    expect(sev('v1.4.0', '- feat(schema): [breaking] Type \'DocumentContentDraft\' was removed', ['v1.3.0'])).toBe('BREAKING')
+  })
+
+  // What the monitor really classifies: GitHub's Atom feed HTML turned into plain text by feeds.js
+  it('finds the same markers in feed text, where Markdown is gone', () => {
+    expect(sev('v1.4.0', '• Breaking Dropped support for Node.js 18 and 20.', ['v1.3.0'])).toBe('BREAKING')
+    expect(sev('v1.4.0', '• mistral.workflows.deployments.restartDeployment():  response Changed (Breaking ⚠️)', ['v1.3.0'])).toBe('BREAKING')
+    expect(sev('v1.4.0', 'Breaking\n• Renamed the client', ['v1.3.0'])).toBe('BREAKING')
+    expect(sev('v1.4.0', 'Breaking Changes 🛠\nThere are several breaking changes during the Checkout v72 upgrade', ['v1.3.0'])).toBe('BREAKING')
+    expect(sev('v1.20.0', 'Chores\ninternal: support per-branch baselines in breaking change detection', ['v1.19.0'])).toBe('MINOR')
+    expect(sev('v1.20.0', '• internal: update the breaking change detection', ['v1.19.0'])).toBe('MINOR')
+  })
+
+  it('a line that starts with the everyday word is not a label', () => {
+    expect(sev('v1.2.4', '• Breaking long words now wrap instead of overflowing', ['v1.2.3'])).toBe('PATCH')
+    expect(sev('v1.2.4', 'Fixed tabs breaking\nLayout is stable again', ['v1.2.3'])).toBe('PATCH')
+  })
+
+  it('internal and chore lines still count as deprecations', () => {
+    expect(sev('v1.4.0', '* chore: deprecate the legacy upload endpoint', ['v1.3.0'])).toBe('MAJOR')
+  })
+
   it('ignores negated breaking changes', () => {
     expect(sev('v1.4.0', 'No breaking changes in this release.', ['v1.3.0'])).toBe('MINOR')
     expect(sev('v1.4.0', 'Shipped without any breaking changes.', ['v1.3.0'])).toBe('MINOR')

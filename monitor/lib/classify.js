@@ -9,12 +9,24 @@ import { parseVersion } from './feeds.js'
 
 // Explicit breaking-change markers used by release tooling (conventional
 // commits, changesets, release-please) and by humans: "breaking change(s)",
-// "[breaking]", a "## Breaking" heading, a "Breaking:" label or a warning sign.
+// "[breaking]", a "## Breaking" heading, a "Breaking:" or bold "**Breaking**"
+// label, "(breaking)", or a warning sign before or after the word ("⚠️ Breaking",
+// Speakeasy's "**Changed** (Breaking ⚠️)").
 // The bare word is not enough ("fix layout breaking on Safari").
-const BREAKING_RE = /\bbreaking[\s_-]?changes?\b|\[breaking\]|^\s*#+\s*breaking\b|^\W*breaking\s*:|⚠️?\s*breaking/im
+const BREAKING_RE = /\bbreaking[\s_-]?changes?\b|\[breaking\]|^\s*#+\s*breaking\b|^\W*breaking\s*:|\*\*\s*breaking\s*\*\*|__breaking__|\(\s*breaking\s*\)|⚠️?\s*breaking|\bbreaking\s*⚠/im
 // Upper-case BREAKING on its own is a marker ("BREAKING: tokens expire"), so this one is case-sensitive.
 const BREAKING_CAPS_RE = /\bBREAKING\b/
+// Feeds arrive as HTML turned into plain text (feeds.js), so Markdown is gone: a bold label
+// becomes "• Breaking Dropped support for Node 18" and a "## Breaking" heading becomes a line
+// that is just "Breaking". Case-sensitive: the word after the label starts a sentence.
+const BREAKING_LABEL_RE = /^[\s•*+-]*(\*\*|__)?[Bb]reaking(\*\*|__)?\s+[A-Z]|^\W*[Bb]reaking\W*$/m
 const NEGATED_BREAKING_RE = /\b(no|without|non|not|isn['’]t|aren['’]t)[\s-]+(a\s+|any\s+)?breaking(\s+changes?)?\b/gi
+// Mentions that are not a breaking change in this release: a possibility ("it is in beta,
+// so it may receive breaking changes"), tooling named after them ("breaking change
+// detection"), and internal, chore, CI, build, docs and test lines of a generated changelog.
+const HEDGED_BREAKING_RE = /\b(may|might|could|can)\s+(\w+\s+){0,3}breaking[\s_-]?changes?\b/gi
+const BREAKING_TOOLING_RE = /\bbreaking[\s_-]?changes?[\s-]+(detection|detectors?|checks?|checker|checking|polic(y|ies)|lint(er|ing)?|tool(s|ing)?|labels?|tests?|testing|reports?|reporting)\b/gi
+const INTERNAL_LINE_RE = /^\s*[-*+•]?\s*(\*\*)?(internal|chore|ci|build|docs|tests?)(\([^)]*\))?(\*\*)?\s*:.*$/gim
 const DEPRECATION_RE = /\bdeprecat(e|ed|es|ion|ions)\b|\bsunset(ting)?\b|\bend[- ]of[- ]life\b/i
 const NEGATED_DEPRECATION_RE = /\b(no|without)\s+(any\s+)?deprecations?\b/gi
 
@@ -29,9 +41,13 @@ function packageOf(title, version) {
  * @returns {{ severity: 'PATCH'|'MINOR'|'MAJOR'|'BREAKING', isBreaking: boolean }}
  */
 export function classifyRelease(entry, older = []) {
-  const text = `${entry.title}\n${entry.body || ''}`
+  const raw = `${entry.title}\n${entry.body || ''}`
+  const breakingText = raw
+    .replace(INTERNAL_LINE_RE, '')
     .replace(NEGATED_BREAKING_RE, '')
-    .replace(NEGATED_DEPRECATION_RE, '')
+    .replace(HEDGED_BREAKING_RE, '')
+    .replace(BREAKING_TOOLING_RE, '')
+  const deprecationText = raw.replace(NEGATED_DEPRECATION_RE, '')
   const v = parseVersion(entry.title)
   const pkg = packageOf(entry.title, v)
 
@@ -46,8 +62,8 @@ export function classifyRelease(entry, older = []) {
   // A new major line: X.0.0, and higher than anything released before it
   const majorBump = v && maxOlderMajor != null && v.major > maxOlderMajor && v.minor === 0 && v.patch === 0
 
-  if (majorBump || BREAKING_RE.test(text) || BREAKING_CAPS_RE.test(text)) return { severity: 'BREAKING', isBreaking: true }
-  if (DEPRECATION_RE.test(text)) return { severity: 'MAJOR', isBreaking: false }
+  if (majorBump || BREAKING_RE.test(breakingText) || BREAKING_CAPS_RE.test(breakingText) || BREAKING_LABEL_RE.test(breakingText)) return { severity: 'BREAKING', isBreaking: true }
+  if (DEPRECATION_RE.test(deprecationText)) return { severity: 'MAJOR', isBreaking: false }
   if (v && prev && v.major === prev.major && v.minor === prev.minor && v.patch > prev.patch) return { severity: 'PATCH', isBreaking: false }
   // No earlier release to compare with: x.y.z with z > 0 is a patch by semver
   if (v && v.patch > 0 && !prev) return { severity: 'PATCH', isBreaking: false }
