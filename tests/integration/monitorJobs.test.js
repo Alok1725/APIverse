@@ -61,9 +61,8 @@ describe('runJob: the run lock', () => {
     expect(JOBS.test).toHaveBeenCalledTimes(1)
   })
 
-  // The lock reads "is it running?" and then inserts the run, so two triggers arriving
-  // together both pass. Alerts stay single thanks to AlertDelivery's unique key.
-  it.fails('BUG (low): two runs of the same job started together: only one runs', async () => {
+  // Check and insert share one transaction behind an advisory lock (claimRun in monitor/run.js)
+  it('two runs of the same job started together: only one runs', async () => {
     quiet()
     let calls = 0
     JOBS.test = async () => { calls++; await new Promise((r) => setTimeout(r, 50)); return {} }
